@@ -4,7 +4,7 @@ mod journal;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{NaiveDate, Utc};
 use dispersion::{
-    ib::{self, Feed, InterestCheck, Term},
+    ib::{self, Feed, InterestCheck, ScanInput, Term},
     inputs::{Earnings, Weights, scan_names},
     market::{Pair, Snapshot, default_expiry, today},
     admission,
@@ -994,6 +994,17 @@ impl Engine {
             (7..=100).contains(&(expiry - today()).num_days()),
             "Verfall muss 7 bis 100 Tage entfernt liegen."
         );
+        let weights = state
+            .weights
+            .as_ref()
+            .context("Indexgewichte fehlen. Bitte unter „IB-Daten · Eingangsdaten“ importieren.")?;
+        let input = ScanInput::new(
+            expiry,
+            weights,
+            state.earnings.as_deref(),
+            today(),
+            state.plan.count,
+        );
         let engine = self.clone();
         let review = state.review_scan();
         self.task(
@@ -1011,7 +1022,7 @@ impl Engine {
                             scan: true,
                         });
                     };
-                    let snap = feed.scan_with(expiry, &state.plan, &progress).await?;
+                    let snap = feed.capture(&input, &state.plan, &progress).await?;
                     ensure!(
                         snap.pairs.len() > 10,
                         "Nur {} Aktien mit vollständigen Daten. Abos und Verfall prüfen.",

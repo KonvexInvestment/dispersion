@@ -69,5 +69,7 @@ pub fn fixture() -> Snapshot {
         frozen: true,
         issues: vec![],
         sessions: vec![],
+        schema: 2,
+        capture: None,
     }
 }

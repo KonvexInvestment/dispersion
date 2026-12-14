@@ -4,6 +4,7 @@ extern crate self as dispersion;
 #[path = "../tests/common/mod.rs"]
 mod common;
 pub mod admission;
+pub mod capture;
 pub mod hedge;
 pub mod inputs;
 pub mod ib;

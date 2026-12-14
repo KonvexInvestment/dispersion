@@ -184,6 +184,12 @@ pub struct Snapshot {
     pub issues: Vec<Issue>,
     #[serde(default)]
     pub sessions: Vec<Session>,
+    /// 0 for scans of version 0.3 (no field), 2 since 0.4.
+    #[serde(default)]
+    pub schema: u32,
+    /// Raw chains, series, hedge quotes and references of a schema-2 scan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<Box<crate::capture::Capture>>,
 }
 impl Snapshot {
     pub fn is_open(&self, now: i64) -> bool {

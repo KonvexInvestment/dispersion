@@ -27,6 +27,9 @@ use tokio::{
 
 pub type Progress<'a> = &'a (dyn Fn(&str, usize, usize) + Sync);
 
+mod scan;
+pub use scan::{RATE, REFERENCES, ScanInput, joined, trading_strike};
+
 #[cfg(test)]
 #[path = "../tests/common/tws.rs"]
 mod tws_test;
@@ -101,27 +104,6 @@ pub struct Feed {
     epoch: u64,
     session: u64,
 }
-struct Search {
-    symbol: String,
-    sector: String,
-    spot: f64,
-    history: Vec<Day>,
-    contracts: Vec<(Contract, Contract)>,
-    sessions: Vec<Session>,
-}
-struct Interest {
-    call: Contract,
-    put: Contract,
-    call_oi: u32,
-    put_oi: u32,
-    received: i64,
-}
-struct Screen {
-    search: Search,
-    ranked: Vec<Interest>,
-    checked: usize,
-}
-
 fn underlying(sym: &str) -> Contract {
     if sym == "SPX" {
         Contract::index("SPX")
@@ -373,120 +355,6 @@ impl Feed {
             detail.industry.trim().to_owned(),
         ))
     }
-    async fn bars(&self, sym: &str) -> Result<(f64, Vec<Day>)> {
-        let c = underlying(sym);
-        let prices = self
-            .history(&c, WhatToShow::Trades)
-            .await
-            .context("Tageskurse")?;
-        let spot = *prices.last_key_value().context("Kein Schlusskurs")?.1;
-        let iv = match self.history(&c, WhatToShow::OptionImpliedVolatility).await {
-            Err(e) if e.is::<tokio::time::error::Elapsed>() => self
-                .history(&c, WhatToShow::OptionImpliedVolatility)
-                .await
-                .context("30T-IV, zweiter Versuch")?,
-            result => result.context("30T-IV")?,
-        };
-        let now = Utc::now().with_timezone(&New_York);
-        let history: Vec<_> = prices
-            .into_iter()
-            .filter_map(|(date, close)| {
-                if date > now.date_naive() || (date == now.date_naive() && now.hour() < 17) {
-                    return None;
-                }
-                let vol = *iv.get(&date)?;
-                (vol < 5.).then_some(Day {
-                    date,
-                    close,
-                    iv: vol,
-                })
-            })
-            .collect();
-        ensure!(
-            history.len() >= 101,
-            "Zu wenige gemeinsame Kurs- und IV-Tage"
-        );
-        Ok((spot, history))
-    }
-    async fn find(
-        &self,
-        sym: &str,
-        sector: &str,
-        d: NaiveDate,
-        cached: Option<(f64, &[Day])>,
-    ) -> Result<Search> {
-        let (spot, history) = match cached {
-            Some((spot, data)) => (spot, data.to_vec()),
-            None => self.bars(sym).await?,
-        };
-        let class = option_class(sym);
-        let (chains, sessions, industry) = self.chains(sym).await?;
-        let sector = if sector.is_empty() {
-            industry.as_str()
-        } else {
-            sector
-        };
-        ensure!(
-            !sector.is_empty() || history.is_empty(),
-            "IB liefert keine Sektorzuordnung"
-        );
-        let expiry_text = format_expiry(d);
-        let mut strikes: Vec<_> = chains
-            .into_iter()
-            .filter(|o| o.expirations.iter().any(|e| e.to_string() == expiry_text))
-            .flat_map(|o| o.strikes)
-            .filter(|k| (k / spot - 1.).abs() <= 0.05)
-            .collect();
-        strikes.sort_by(|a, b| a.total_cmp(b));
-        strikes.dedup();
-        // secDefOptParams is a superset. Favor round price increments, then
-        // require OI for each right and resolve exact conIds before pricing.
-        let distance = |v: f64| {
-            let inc = if sym == "SPX" {
-                50.
-            } else if spot > 50. {
-                5.
-            } else {
-                1.
-            };
-            (v - spot).abs()
-                + if (v % inc).abs() < 0.0001 {
-                    0.
-                } else {
-                    inc * 0.7
-                }
-        };
-        strikes.sort_by(|a, b| distance(*a).total_cmp(&distance(*b)));
-        // A liquid PM strike can sit outside the central 3 % even on
-        // a monthly expiry. Preserve the full allowed 5 % for the index.
-        strikes.truncate(if sym == "SPX" { 200 } else { 7 });
-        let mut contracts = vec![];
-        for k in strikes {
-            let call = Contract::call(sym)
-                .trading_class(class)
-                .strike(k)
-                .expires(expiry(d)?)
-                .build()?;
-            let put = Contract::put(sym)
-                .trading_class(class)
-                .strike(k)
-                .expires(expiry(d)?)
-                .build()?;
-            contracts.push((call, put));
-        }
-        ensure!(
-            !contracts.is_empty(),
-            "Kein gelistetes {class}-Paar bei ±5 % für {d}"
-        );
-        Ok(Search {
-            symbol: sym.into(),
-            sector: sector.into(),
-            spot,
-            history,
-            contracts,
-            sessions,
-        })
-    }
     async fn interest(&self, c: &Contract) -> Result<u32> {
         let right = c.right.context("Optionsrecht fehlt")?;
         self.pace().await;
@@ -521,56 +389,6 @@ impl Feed {
         .await
         .context("Tick 101 fehlt")?
     }
-    async fn screen(&self, mut search: Search, min_oi: u32) -> Result<Screen> {
-        let checked = search.contracts.len();
-        let mut ranked = Vec::new();
-        let mut last = None;
-        let spot = search.spot;
-        let jobs = std::mem::take(&mut search.contracts);
-        let mut jobs = stream::iter(jobs)
-            .map(|(call, put)| async move {
-                let received = Utc::now().timestamp();
-                let (call_oi, put_oi) =
-                    tokio::try_join!(self.interest(&call), self.interest(&put))?;
-                Ok::<_, anyhow::Error>(Interest {
-                    call,
-                    put,
-                    call_oi,
-                    put_oi,
-                    received,
-                })
-            })
-            .buffered(if search.symbol == "SPX" && checked > 24 {
-                6
-            } else {
-                1
-            });
-        while let Some(value) = jobs.next().await {
-            match value {
-                Ok(pair) if pair.call_oi.min(pair.put_oi) > 0 => ranked.push(pair),
-                Err(e) => last = Some(e),
-                _ => {}
-            }
-        }
-        if ranked.is_empty() {
-            return Err(last.unwrap_or_else(|| anyhow::anyhow!("Kein beidseitiges Open Interest")));
-        }
-        let score = |r: &Interest| {
-            let oi = r.call_oi.min(r.put_oi);
-            let proximity = (r.call.strike.unwrap() / spot - 1.).abs();
-            (oi >= min_oi, (oi as f64).ln() - 36. * proximity)
-        };
-        ranked.sort_by(|a, b| {
-            let (ok_a, score_a) = score(a);
-            let (ok_b, score_b) = score(b);
-            ok_b.cmp(&ok_a).then(score_b.total_cmp(&score_a))
-        });
-        Ok(Screen {
-            search,
-            ranked,
-            checked,
-        })
-    }
     async fn quote(&self, c: &Contract, oi: u32, frozen: bool) -> Result<Leg> {
         self.pace().await;
         let mut s = self.client.market_data(c).subscribe().await?;
@@ -590,275 +408,6 @@ impl Feed {
         })
         .await
         .with_context(|| format!("Bid/Ask oder Tick 13 fehlt ({:?})", q.mode))?
-    }
-    async fn qualify(&self, c: &Contract) -> Result<Contract> {
-        self.pace().await;
-        let mut details = timeout(
-            Duration::from_secs(10),
-            self.client.contract_details(c).fetch(),
-        )
-        .await
-        .context("Kontrakt-Timeout")??;
-        ensure!(details.len() == 1, "Optionskontrakt mehrdeutig");
-        let o = details.remove(0).contract;
-        ensure!(
-            o.contract_id > 0
-                && o.multiplier == Some(MULT)
-                && o.trading_class == c.trading_class
-                && o.symbol == c.symbol
-                && o.currency == "USD"
-                && o.security_type == Some(SecurityType::Option)
-                && o.strike == c.strike
-                && o.last_trade_date_or_contract_month == c.last_trade_date_or_contract_month
-                && o.right == c.right,
-            "IB-Kontrakt weicht ab"
-        );
-        Ok(o)
-    }
-    async fn price(
-        &self,
-        screen: Screen,
-        d: NaiveDate,
-        frozen: bool,
-        limits: &Settings,
-    ) -> Result<Pair> {
-        let Search {
-            symbol,
-            sector,
-            history,
-            ..
-        } = screen.search;
-        let mut last = anyhow::anyhow!("Keine Quotes");
-        let mut best: Option<Pair> = None;
-        for r in screen.ranked.into_iter().take(7) {
-            if best.is_some() && r.call_oi.min(r.put_oi) < limits.required_oi(&symbol) {
-                break;
-            }
-            let (c, p) = match tokio::try_join!(self.qualify(&r.call), self.qualify(&r.put)) {
-                Ok(pair) => pair,
-                Err(e) => {
-                    last = e;
-                    continue;
-                }
-            };
-            match tokio::try_join!(
-                self.quote(&c, r.call_oi, frozen),
-                self.quote(&p, r.put_oi, frozen)
-            ) {
-                Ok((call, put)) => {
-                    let pair = Pair {
-                        symbol: symbol.clone(),
-                        sector: sector.clone(),
-                        class: r.call.trading_class,
-                        strike: r.call.strike.unwrap(),
-                        call,
-                        put,
-                        history: history.clone(),
-                        expiry: d,
-                        frozen,
-                        oi_time: r.received,
-                        strikes_checked: screen.checked,
-                    };
-                    if let Err(e) = pair.validate() {
-                        last = e;
-                        continue;
-                    }
-                    if (pair.strike / pair.spot() - 1.).abs() > 0.05 {
-                        last = anyhow::anyhow!("Strike > 5 % vom Spot entfernt");
-                        continue;
-                    }
-                    if pair.spread() * 100. <= limits.max_spread {
-                        return Ok(pair);
-                    }
-                    if best.as_ref().is_none_or(|b| b.spread() > pair.spread()) {
-                        best = Some(pair);
-                    }
-                }
-                Err(e) => last = e,
-            }
-        }
-        best.ok_or(last)
-    }
-    pub async fn scan(&self, d: NaiveDate, progress: Progress<'_>) -> Result<Snapshot> {
-        self.scan_with(d, &Settings::default(), progress).await
-    }
-    pub async fn scan_with(
-        &self,
-        d: NaiveDate,
-        limits: &Settings,
-        progress: Progress<'_>,
-    ) -> Result<Snapshot> {
-        limits.validate()?;
-        self.scan_names(d, crate::inputs::scan_names()?, limits, progress).await
-    }
-    pub async fn repair(&self, previous: &Snapshot, progress: Progress<'_>) -> Result<Snapshot> {
-        // Only complete a frozen result within the same closed-market session.
-        ensure!(
-            previous.frozen
-                && !in_window()
-                && self.port == previous.port
-                && (0..=3600).contains(&(Utc::now().timestamp() - previous.captured)),
-            "Reparatur nur für aktuellen Frozen-Scan"
-        );
-        let all = crate::inputs::scan_names()?;
-        let missing: Vec<_> = all
-            .iter()
-            .filter(|(s, _)| s == "SPX" || !previous.pairs.iter().any(|p| &p.symbol == s))
-            .cloned()
-            .collect();
-        let mut next = self
-            .scan_names(previous.expiry, missing, &Settings::default(), progress)
-            .await?;
-        ensure!(next.frozen, "Datenmodus gewechselt");
-        next.total = all.len();
-        if !previous.sessions.is_empty() {
-            next.sessions = intersect(&next.sessions, &previous.sessions);
-        }
-        next.pairs.extend(
-            previous
-                .pairs
-                .iter()
-                .skip(1)
-                .filter(|p| all.iter().any(|(s, _)| p.symbol == *s))
-                .cloned(),
-        );
-        next.pairs
-            .sort_by_key(|p| all.iter().position(|(s, _)| p.symbol == *s));
-        next.validate()?;
-        Ok(next)
-    }
-    async fn scan_names(
-        &self,
-        d: NaiveDate,
-        names: Vec<(String, String)>,
-        limits: &Settings,
-        progress: Progress<'_>,
-    ) -> Result<Snapshot> {
-        let total = names.len();
-        let mut issues = vec![];
-        let mut searches = vec![];
-        progress("Historie & Optionsketten", 0, total);
-        // Historic daily bars cannot change during a closed weekend. Never
-        // reuse option ticks, OI, or quotes when changing expiry.
-        let prior = Snapshot::load().ok().filter(|s| {
-            s.port == self.port
-                && s.frozen
-                && today().weekday().number_from_monday() >= 6
-                && (0..=7200).contains(&(Utc::now().timestamp() - s.captured))
-        });
-        let mut jobs = stream::iter(names)
-            .map(|(s, g)| {
-                let cache = prior.as_ref().and_then(|v| {
-                    v.pairs
-                        .iter()
-                        .find(|p| p.symbol == s)
-                        .and_then(|p| p.history.last().map(|b| (b.close, p.history.as_slice())))
-                });
-                async move {
-                    let result = self.find(&s, &g, d, cache).await;
-                    (s, result)
-                }
-            })
-            .buffered(6);
-        while let Some((sym, v)) = jobs.next().await {
-            match v {
-                Ok(search) => searches.push(search),
-                Err(e) if sym == "SPX" => return Err(e.context("SPXW")),
-                Err(e) => {
-                    eprintln!("{sym} {e:#}");
-                    issues.push(Issue {
-                        symbol: sym.clone(),
-                        reason: format!("{e:#}"),
-                    })
-                }
-            }
-            progress(
-                "Historie & Optionsketten",
-                searches.len() + issues.len(),
-                total,
-            );
-        }
-        self.healthy()?;
-        self.client
-            .switch_market_data_type(MarketDataType::Realtime)
-            .await?;
-        let sessions = searches
-            .iter()
-            .skip(1)
-            .fold(searches[0].sessions.clone(), |acc, s| {
-                intersect(&acc, &s.sessions)
-            });
-        ensure!(!sessions.is_empty(), "Kein gemeinsames IB-Handelsfenster");
-        let n = searches.len();
-        let mut screens = vec![];
-        progress("Open Interest", 0, n);
-        let mut jobs = stream::iter(searches)
-            .map(|s| async move {
-                let min = limits.required_oi(&s.symbol);
-                (s.symbol.clone(), self.screen(s, min).await)
-            })
-            .buffered(12);
-        let mut done = 0;
-        while let Some((sym, v)) = jobs.next().await {
-            match v {
-                Ok(screen) => screens.push(screen),
-                Err(e) if sym == "SPX" => return Err(e.context("SPXW")),
-                Err(e) => issues.push(Issue {
-                    symbol: sym,
-                    reason: format!("{e:#}"),
-                }),
-            }
-            done += 1;
-            progress("Open Interest", done, n);
-        }
-        self.healthy()?;
-        let now = Utc::now().timestamp();
-        let frozen = !in_window() || !sessions.iter().any(|s| s.contains(now));
-        self.client
-            .switch_market_data_type(if frozen {
-                MarketDataType::Frozen
-            } else {
-                MarketDataType::Realtime
-            })
-            .await?;
-        let n = screens.len();
-        let mut pairs = vec![];
-        progress("IB-Modell & Spreads", 0, n);
-        let mut jobs = stream::iter(screens)
-            .map(|s| async move {
-                (
-                    s.search.symbol.clone(),
-                    self.price(s, d, frozen, limits).await,
-                )
-            })
-            .buffered(12);
-        let mut done = 0;
-        while let Some((sym, v)) = jobs.next().await {
-            match v {
-                Ok(pair) => pairs.push(pair),
-                Err(e) if sym == "SPX" => return Err(e.context("SPXW")),
-                Err(e) => issues.push(Issue {
-                    symbol: sym,
-                    reason: format!("{e:#}"),
-                }),
-            }
-            done += 1;
-            progress("IB-Modell & Spreads", done, n);
-        }
-        self.healthy()?;
-        let snap = Snapshot {
-            version: self.client.server_version(),
-            port: self.port,
-            expiry: d,
-            captured: Utc::now().timestamp(),
-            total,
-            frozen,
-            pairs,
-            issues,
-            sessions,
-        };
-        snap.validate()?;
-        Ok(snap)
     }
 }
 
@@ -1208,16 +757,33 @@ impl Feed {
         let mut jobs = stream::iter(stocks)
             .map(|(symbol, spot)| async move {
                 let check = async {
-                    let search = self.find(&symbol, "", d, Some((spot, &[]))).await?;
-                    let screen = self.screen(search, min_oi).await?;
-                    screen.ranked.into_iter().next().context("Keine OI-Daten")
+                    let detail = self.underlying_details(&symbol).await?;
+                    let listed = self.listed(&detail.contract, &symbol, d).await?;
+                    let mut strikes: Vec<f64> =
+                        listed.values().map(|(c, _)| c.strike.unwrap()).collect();
+                    strikes.sort_by(|a, b| (a - spot).abs().total_cmp(&(b - spot).abs()));
+                    let mut best: Option<(f64, u32)> = None;
+                    for k in strikes.into_iter().take(7) {
+                        let (c, p) = &listed[&scan::key(k)];
+                        let Ok((a, b)) = tokio::try_join!(self.interest(c), self.interest(p))
+                        else {
+                            continue;
+                        };
+                        if best.is_none_or(|(_, oi)| a.min(b) > oi) {
+                            best = Some((k, a.min(b)));
+                        }
+                        if a.min(b) >= min_oi {
+                            break;
+                        }
+                    }
+                    best.context("Keine OI-Daten")
                 }
                 .await;
                 match check {
-                    Ok(pair) => InterestCheck {
+                    Ok((strike, oi)) => InterestCheck {
                         symbol,
-                        strike: pair.call.strike,
-                        oi: Some(pair.call_oi.min(pair.put_oi)),
+                        strike: Some(strike),
+                        oi: Some(oi),
                         error: None,
                     },
                     Err(e) => InterestCheck {
@@ -1307,31 +873,32 @@ impl Feed {
                     .build()?;
                 contracts.push((call, put));
             }
-            candidates.push((
-                d,
-                Search {
-                    symbol: "SPX".into(),
-                    sector: "Index".into(),
-                    spot,
-                    history: vec![],
-                    contracts,
-                    sessions: vec![],
-                },
-            ));
+            candidates.push((d, contracts));
         }
+        // The nearest strike, in the order above, whose call and put both
+        // reach the floor; otherwise the strike with the largest smaller OI.
         let mut jobs = stream::iter(candidates)
-            .map(|(date, q)| async move {
-                let tested = q.contracts.len();
-                let best = self
-                    .screen(q, min_oi)
-                    .await
-                    .ok()
-                    .and_then(|v| v.ranked.into_iter().next());
+            .map(|(date, contracts)| async move {
+                let tested = contracts.len();
+                let mut best: Option<(f64, u32, u32)> = None;
+                for (call, put) in contracts {
+                    let Ok((c, p)) = tokio::try_join!(self.interest(&call), self.interest(&put))
+                    else {
+                        continue;
+                    };
+                    let k = call.strike.unwrap();
+                    if best.is_none_or(|(_, bc, bp)| c.min(p) > bc.min(bp)) {
+                        best = Some((k, c, p));
+                    }
+                    if c.min(p) >= min_oi {
+                        break;
+                    }
+                }
                 Term {
                     date,
-                    strike: best.as_ref().and_then(|t| t.call.strike),
-                    call: best.as_ref().map(|t| t.call_oi),
-                    put: best.map(|t| t.put_oi),
+                    strike: best.map(|b| b.0),
+                    call: best.map(|b| b.1),
+                    put: best.map(|b| b.2),
                     tested,
                 }
             })
