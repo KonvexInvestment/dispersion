@@ -1,0 +1,93 @@
+DISPERSION · SPX 0.3.0
+Native Rust-App für macOS auf Apple Silicon
+
+START
+
+Entpacke die ZIP-Datei und öffne Dispersion.app im Finder.
+Oberfläche, IB-Anbindung und Berechnungen laufen in einem Programm.
+Du brauchst keine Rust-Installation. ⌘Q beendet die App.
+
+Für Marktdaten meldest du dich lokal in der Trader Workstation oder
+IB Gateway an und aktivierst die Socket-API. „Read-Only API“ kann aktiv
+bleiben. Erforderlich sind Berechtigungen für SPX, die Aktien, ihre
+Optionen und die Tageshistorien.
+
+OHNE GESPEICHERTEN KORB
+
+Beim ersten Start beginnt der Scan auf TWS-Port 7496. Er dauert mehrere
+Minuten. Unter „IB-Scan“ kannst du TWS Paper (7497), Gateway (4001) oder
+Gateway Paper (4002) wählen. Prüfe bei Bedarf zuerst Verfälle und SPXW-OI.
+Mit vorhandenem Korb lässt sich je Termin auch das Aktien-OI abfragen.
+
+MIT GESPEICHERTEM KORB
+
+„Kurse laden“ (⌘⇧R) aktualisiert die 22 oder 32 Optionsserien des
+bestehenden Modells samt OI und Handelskalender. Kurs- und IV-Historien,
+Referenzkurse, Verfall und Mengen bleiben fest. Ein fehlgeschlagener
+Abruf lässt den gespeicherten Stand erhalten.
+
+„IB-Scan“ (⌘R) wählt Kontrakte, Titel und Mengen für den gewünschten
+Verfall neu. Über „Vergleichen“ siehst du die Unterschiede zum bisherigen
+Korb. Erst „Scan übernehmen“ speichert diesen Vorschlag. „Scan verwerfen“
+oder Beenden verwirft die Vorschau.
+
+DIE FÜNF ANSICHTEN
+
+⌘1   Übersicht
+     „Strategie“ ändert Richtung, Anzahl der Aktien und Indexstraddles,
+     Vega-Toleranz, Mindest-OI für Aktien und SPXW sowie das Spreadlimit.
+     Ein Klick auf eine Positionszeile zeigt die IB-Daten beider Optionen.
+     „TWS-Liste“ exportiert die Optionskennungen für eine Watchlist.
+
+     Ein Klick auf „Faktor-Vega“ öffnet den Vega-Monitor mit Zielband und
+     Live-Verlauf. Bei Abweichungen vergleiche „Spreadkosten“, „Halbes
+     Band“ und „Zielgewichte“. „Modell anpassen“ prüft bei geöffnetem
+     Markt die ausgewählten Mengen anhand eines neuen IB-Pakets.
+     „Protokoll“ zeigt Messungen und Verbindungsfehler der Sitzung.
+     „Protokoll-CSV“ oder ⌘E im Dialog speichert den Verlauf. Exportiere
+     vor Modellwechsel, neuem Handelstag oder Beenden.
+
+⌘2   Korbwahl
+     Vergleiche zehn und 15 Titel. „Kosten & OI“ zeigt die Folgen
+     strengerer Liquiditätsgrenzen für Kosten und Indexabbildung.
+     „Filter anwenden“ oder ein Titelausschluss berechnet den Korb neu.
+
+⌘3   Risiko
+     Wähle eine Zelle der Kurs-/IV-Matrix für die IB-Neubewertung.
+     „Weitere Zeitfenster“ prüft drei Vega-Regeln mit rollierender
+     Titelauswahl. Der Rückblick verwendet die heutige Liquidität.
+
+⌘4   IB-Daten
+     Hier stehen Datenstand, Abrufprobleme und Aktienliste. Die Vorgabe
+     enthält 80 vorausgewählte Aktien. Eine eigene Liste kann bis zu
+     505 Kürzel enthalten. Prüfe die Indexzugehörigkeit vor dem Scan.
+     Für einzelne Kürzel oder Zeilen wie SYM,AAPL,SMART und
+     DES,AAPL,STK,SMART,,,, liefert IB die Branche.
+     Aktienliste.txt zeigt die Eingabe mit eigenen Gruppen.
+
+⌘5   Modell-P&L
+     Ab dem zweiten Kurspaket zeigt die App die Wertänderung einschließlich
+     einer Schätzung der Spreads und die Beiträge der IB-Greeks. ⌘E
+     exportiert in dieser Ansicht den Vergleich, sonst die einzelnen Legs.
+     Ein neu festgelegter Korb setzt den Vergleich zurück.
+
+DATEN UND RISIKO
+
+Die App speichert die Aufnahme und die festen Modellmengen lokal.
+Beim Start über den Finder liegen die Dateien unter
+~/Library/Application Support/Dispersion SPX/local/
+„Datenpfad kopieren“ zeigt den tatsächlich verwendeten Ordner.
+Ein Neustart lädt die Referenz. Neue Bewertungen verbleiben im Speicher.
+
+„Live“ verlangt vollständige, aktuelle Kurspakete im gemeinsamen
+Handelsfenster. „Frozen“ und „Archiv“ bezeichnen frühere Kurse.
+Die Überwachung benötigt eine laufende App, ein waches System und IB.
+Das Faktor-Vega misst die lineare Reaktion auf einen geschätzten
+gemeinsamen IV-Schock. Kurs- und IV-Bewegungen können das Zielband
+jederzeit verletzen. Der Index-Short-Straddle hat bei stark steigenden
+Kursen ein unbegrenztes Verlustrisiko.
+
+Die App analysiert Modellpositionen. Sie sendet keine Orders, verwaltet
+kein Depot und berechnet keine reale Margin. Die ZIP enthält keine
+IB-Aufnahme. Die App ist lokal ad hoc signiert und nicht von Apple
+notarisiert. Einzelheiten stehen in Modell.md und IB-Vergleich.md.

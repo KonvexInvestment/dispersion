@@ -1,0 +1,13 @@
+# Arbeitsuniversum aus S&P-500-Werten. Ein Kürzel pro Emittent.
+# Keine Indexgewichte. Sektoren dienen nur der Übersicht und dem Konzentrationslimit.
+IT NVDA AAPL MSFT AVGO AMD MU INTC QCOM CRM ORCL IBM CSCO PLTR NOW TXN AMAT LRCX ADBE PANW
+Kommunikation GOOGL META NFLX DIS T VZ TMUS
+Konsum AMZN TSLA HD MCD BKNG NKE SBUX LOW
+Finanzen JPM BAC GS MS WFC C AXP V MA BLK SCHW
+Gesundheit LLY JNJ ABBV UNH MRK PFE AMGN GILD ABT TMO
+Basiskonsum WMT COST KO PEP PG PM
+Industrie CAT GE BA RTX UBER HON UPS DE
+Energie XOM CVX COP SLB
+Versorger NEE SO CEG
+Rohstoffe LIN FCX
+Immobilien PLD AMT

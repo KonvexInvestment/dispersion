@@ -1,0 +1,33 @@
+[package]
+name = "dispersion"
+version = "0.3.0"
+edition = "2024"
+publish = false
+default-run = "dispersion"
+
+[dependencies]
+anyhow = "1"
+eframe = { version = "=0.38.0", default-features = false, features = ["default_fonts", "clipboard", "accesskit", "wgpu_no_default_features"] }
+wgpu = { version = "30.0", default-features = false, features = ["std", "metal", "wgsl"] }
+png = "0.18"
+rfd = { version = "0.16", default-features = false }
+chrono = {version = "0.4", features=["serde"]}
+chrono-tz = "0.10"
+futures = "0.3"
+ibapi = "=6.2.0"
+serde = {version = "1", features=["derive"]}
+serde_json = {version="1", features=["float_roundtrip"]}
+tokio = {version = "1", features=["rt-multi-thread","macros","net","sync","time"]}
+libm = "0.2"
+
+[dev-dependencies]
+prost = "0.14"
+
+[features]
+qa = []
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "symbols"

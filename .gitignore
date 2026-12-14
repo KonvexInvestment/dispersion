@@ -1,0 +1,6 @@
+/target/
+.DS_Store
+/local/
+/test-results/
+/release/
+/.ki-lab-rohdaten/
