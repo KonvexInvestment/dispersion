@@ -1,11 +1,9 @@
 //! Independent broker revaluation at a frozen set of positions. Both reference
 //! and shocked prices come from calculateOptionPrice for the same contract.
 use crate::{
-    hedge::{Book, Resize, Row},
+    hedge::{Book, Row},
     ib::{Feed, exact_option},
     market::MULT,
-    rebalance::{self, Alternatives},
-    selection::Settings,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{NaiveDate, Utc};
@@ -17,8 +15,8 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct Shock {
     pub spot: f64,
+    /// Additive IV shift in vol points, the same for every leg.
     pub vol: f64,
-    pub stress: bool,
 }
 impl Shock {
     pub fn validate(self) -> Result<()> {
@@ -46,8 +44,6 @@ pub struct Response {
     pub after: f64,
     pub before_pct: f64,
     pub after_pct: Option<f64>,
-    pub resize: Option<Resize>,
-    pub corrections: Option<Alternatives>,
     pub finished: i64,
 }
 #[derive(Debug)]
@@ -81,12 +77,7 @@ async fn one(
         &r.put
     };
     let c = exact_option(&r.symbol, &r.class, day, r.strike, right, l)?;
-    let dv = s.vol
-        * if s.stress {
-            r.beta.stress
-        } else {
-            r.beta.level
-        };
+    let dv = s.vol;
     let iv = l.iv + dv / 100.;
     ensure!(
         (0.001..5.).contains(&iv),
@@ -114,8 +105,8 @@ async fn one(
     let factor = MULT * r.qty as f64;
     Ok(Contribution {
         pnl: factor * (v1 - v0),
-        before: factor * g0 * r.beta.level,
-        after: factor * g1 * r.beta.level,
+        before: factor * g0,
+        after: factor * g1,
         spot_only: factor * (spot_price - v0),
         iv_only: factor * (iv_price - v0),
         linear: factor * (delta * (spot - l.spot) + g0 * dv),
@@ -127,7 +118,6 @@ impl Response {
         book: &Book,
         day: NaiveDate,
         shock: Shock,
-        settings: &Settings,
     ) -> Result<Self> {
         shock.validate()?;
         let mut jobs = stream::iter(book.rows.clone())
@@ -178,8 +168,6 @@ impl Response {
             after,
             before_pct: before / a * 100.,
             after_pct: (b > 0.01).then(|| after / b * 100.),
-            resize: book.resize(&exposures, shock.spot, settings.tolerance),
-            corrections: rebalance::projected(book, settings, &exposures, shock.spot),
             legs: book.rows.len() * 2,
             finished: Utc::now().timestamp(),
         })

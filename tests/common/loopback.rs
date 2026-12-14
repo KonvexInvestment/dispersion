@@ -463,8 +463,7 @@ async fn wire_delayed_cannot_complete_a_live_leg() -> Result<()> {
 }
 
 #[tokio::test]
-async fn wire_repricing_attributes_the_interaction_and_reduces_the_projected_factor() -> Result<()>
-{
+async fn wire_repricing_attributes_the_interaction() -> Result<()> {
     use crate::shock::{Response, Shock};
     let snap = fixture();
     let plan = Settings::default();
@@ -474,9 +473,8 @@ async fn wire_repricing_attributes_the_interaction_and_reduces_the_projected_fac
     let shock = Shock {
         spot: 0.1,
         vol: 1.,
-        stress: false,
     };
-    let result = Response::calculate(&feed, &start_book, snap.expiry, shock, &plan).await;
+    let result = Response::calculate(&feed, &start_book, snap.expiry, shock).await;
     feed.close().await;
     drop(feed);
     let seen = mock.join().unwrap()?;
@@ -488,13 +486,5 @@ async fn wire_repricing_attributes_the_interaction_and_reduces_the_projected_fac
     assert!((response.spot_only + response.delta_hedge).abs() < 0.0001);
     assert!(response.interaction.abs() > 0.01);
     assert!((response.interaction - response.nonlinear).abs() < 0.0001);
-    let options = response.corrections.unwrap();
-    let cost = options.cost.unwrap();
-    let reserve = options.buffer.unwrap();
-    assert!(cost.available() && reserve.available());
-    assert_eq!(holdings[0], cost.holdings[0]);
-    assert!(cost.pct.abs() <= plan.tolerance);
-    assert!(reserve.pct.abs() <= plan.tolerance * 0.5);
-    assert!(cost.crossing <= reserve.crossing);
     Ok(())
 }

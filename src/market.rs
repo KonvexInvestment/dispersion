@@ -342,18 +342,28 @@ impl Snapshot {
     }
 }
 
+/// Raw scanner output of the command-line examples. The app checkpoint
+/// `local/latest.json` is written by the app alone, after an explicit acceptance.
+pub const SCAN_FILE: &str = "local/scan.json";
+
 impl Snapshot {
-    pub fn save(&self) -> Result<()> {
+    /// Atomic write next to `path`.
+    pub fn save_to(&self, path: &std::path::Path) -> Result<()> {
         self.validate()?;
-        std::fs::create_dir_all("local")?;
-        let temp = format!("local/scan-{}.tmp", std::process::id());
+        let dir = path.parent().unwrap_or(std::path::Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let temp = dir.join(format!("scan-{}.tmp", std::process::id()));
         std::fs::write(&temp, serde_json::to_vec(self)?)?;
-        std::fs::rename(temp, "local/latest.json")?;
+        std::fs::rename(temp, path)?;
         Ok(())
     }
-    pub fn load() -> Result<Self> {
-        let v: Self = serde_json::from_slice(&std::fs::read("local/latest.json")?)?;
+    pub fn load_from(path: &std::path::Path) -> Result<Self> {
+        let v: Self = serde_json::from_slice(&std::fs::read(path)?)?;
         v.validate()?;
         Ok(v)
+    }
+    /// Read-only access to the app checkpoint.
+    pub fn load() -> Result<Self> {
+        Self::load_from(std::path::Path::new("local/latest.json"))
     }
 }

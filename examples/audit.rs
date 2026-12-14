@@ -148,7 +148,7 @@ fn audit(snap: &Snapshot, saved: Option<&Plan>, settings: &Settings) -> Result<(
             .find(|r| r.call.id == h.call && r.put.id == h.put)
             .context("Zuordnung falsch")?;
         let is_index = p.symbol == "SPX";
-        let sign = if is_index ^ settings.reverse { -1 } else { 1 };
+        let sign = if is_index { -1 } else { 1 };
         ensure!(
             row.qty == h.qty
                 && row.symbol == p.symbol
@@ -292,20 +292,8 @@ fn main() -> Result<()> {
             println!("15 Aktien · keine Vergleichsrechnung möglich");
             continue;
         }
-        for reverse in [false, true] {
-            print!(
-                "{count} Aktien {} · ",
-                if reverse { "short" } else { "long" }
-            );
-            audit(
-                s,
-                None,
-                &Settings {
-                    reverse,
-                    ..setting.clone()
-                },
-            )?;
-        }
+        print!("{count} Aktien long · ");
+        audit(s, None, &setting)?;
     }
     Ok(())
 }

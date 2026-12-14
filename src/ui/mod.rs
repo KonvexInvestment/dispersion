@@ -12,7 +12,7 @@ mod style;
 use crate::desk::{Engine, Mode, State, now};
 use chrono::NaiveDate;
 use dispersion::{
-    market::today, rebalance::Method, report::Report, selection::Settings, shock::Shock,
+    market::today, report::Report, selection::Settings, shock::Shock,
 };
 use eframe::egui::*;
 use fmt::*;
@@ -34,12 +34,10 @@ enum Dialog {
     Review,
     Watchlist,
     Journal,
-    Walk,
     Shock,
     Detail,
     Delta,
     Compare,
-    Liquidity,
     Model,
     Checks,
     Adjust,
@@ -52,7 +50,6 @@ pub struct Dashboard {
     page: Page,
     dialog: Option<Dialog>,
     draft: Settings,
-    method: Method,
     date_entry: String,
     universe: String,
     port: u16,
@@ -63,7 +60,6 @@ pub struct Dashboard {
     chart_index: Option<usize>,
     greek: usize,
     attribution: usize,
-    alternative: usize,
     sort: Option<(usize, bool)>,
     filter: usize,
     search: String,
@@ -92,17 +88,14 @@ impl Dashboard {
             shock: Shock {
                 spot: -5.,
                 vol: 8.,
-                stress: true,
             },
             inspected: String::new(),
             comparison: vec![],
             draft: s.plan,
-            method: Method::Cost,
             range: 1,
             chart_index: None,
             greek: 0,
             attribution: 0,
-            alternative: 0,
             sort: None,
             filter: 0,
             search: String::new(),
@@ -128,16 +121,6 @@ impl Dashboard {
     fn open(&mut self, dlg: Dialog, s: &State) {
         self.local_error = None;
         match dlg {
-            Dialog::Adjust => {
-                self.method = if s.report.as_ref().is_some_and(|r| {
-                    r.rebalance.cost.is_none()
-                        && r.rebalance.target.as_ref().is_some_and(|p| p.available())
-                }) {
-                    Method::Target
-                } else {
-                    Method::Cost
-                }
-            }
             Dialog::Universe => match dispersion::market::universe_text() {
                 Ok(text) => self.universe = text,
                 Err(e) => {
@@ -146,11 +129,6 @@ impl Dashboard {
                 }
             },
             Dialog::Strategy => self.draft = s.plan.clone(),
-            Dialog::Walk => self.perform(self.engine.rolling_test(), false),
-            Dialog::Liquidity => {
-                self.alternative = 0;
-                self.perform(self.engine.compare_liquidity(), false);
-            }
             Dialog::Scan => {
                 self.port = s.port;
                 self.date_entry = s.proposed_expiry().format("%d.%m.%Y").to_string();
@@ -304,13 +282,7 @@ impl Dashboard {
         let r = region(ui, 81.);
         let p = ui.painter();
         let title = match self.page {
-            Page::Home => {
-                if s.plan.reverse {
-                    "Short Dispersion"
-                } else {
-                    "Long Dispersion"
-                }
-            }
+            Page::Home => "Long Dispersion",
             Page::Selection => "Korbwahl",
             Page::Risk => "Risikoanalyse",
             Page::Data => "IB-Daten",
@@ -377,18 +349,6 @@ impl Dashboard {
         let risk = self.page == Page::Risk && s.report.is_some();
         let disabled = s.progress.is_some();
         let a = rect(r.right() - 124., r.top() + 13., 124., 39.);
-        if self.page == Page::Selection
-            && s.report.is_some()
-            && button(
-                ui,
-                rect(a.left() - 285., a.top(), 151., a.height()),
-                "Kosten & OI",
-                Icon::Pnl,
-                if disabled { Off } else { Quiet },
-            )
-        {
-            self.open(Dialog::Liquidity, s);
-        }
         if matches!(self.page, Page::Home | Page::Pnl)
             && s.report.is_some()
             && button(
@@ -551,28 +511,16 @@ impl Dashboard {
             {
                 self.open(Dialog::Checks, s);
             }
-            if let Some(change) =
-                r.rebalance
-                    .cost
-                    .as_ref()
-                    .filter(|v| v.available())
-                    .or_else(|| {
-                        r.rebalance
-                            .target
-                            .as_ref()
-                            .filter(|v| v.available() && r.book.pct.abs() > s.plan.tolerance)
-                    })
+            if r.book.pct.abs() > s.plan.tolerance
                 && self.page == Page::Home
                 && banner(
                     ui,
                     &format!(
-                        "Korrektur bei {} Aktien   ·   Neuer Rest {}   ·   Spreads {}",
-                        change.changes.len(),
-                        percent(change.pct, 3),
-                        amount(change.crossing)
+                        "Vega-Rest {} außerhalb des Startbands   ·   Feste Mengen werden nicht automatisch angepasst",
+                        percent(r.book.pct, 2)
                     ),
                     BLUE,
-                    "Anpassung",
+                    "Vega-Monitor",
                 )
             {
                 self.open(Dialog::Adjust, s);

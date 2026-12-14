@@ -1,25 +1,17 @@
 mod common;
 use dispersion::{hedge::Book, pnl::attribute, report::analyze, selection::Settings};
 
-fn book(reverse: bool) -> Book {
-    analyze(
-        &common::fixture(),
-        &Settings {
-            reverse,
-            ..Default::default()
-        },
-        None,
-        None,
-    )
-    .unwrap()
-    .book
+fn book() -> Book {
+    analyze(&common::fixture(), &Settings::default(), None, None)
+        .unwrap()
+        .book
 }
 fn near(a: f64, b: f64) {
     assert!((a - b).abs() < 1e-7, "{a} differs from {b}");
 }
 #[test]
 fn unchanged_frozen_quotes_only_cost_the_round_trip() {
-    let a = book(false);
+    let a = book();
     let mut b = a.clone();
     b.rows.reverse();
     for row in &mut b.rows {
@@ -41,8 +33,9 @@ fn unchanged_frozen_quotes_only_cost_the_round_trip() {
 
 #[test]
 fn direct_buy_sell_prices_tie_out_and_vega_is_per_point_not_per_unit() {
-    for rev in [false, true] {
-        let a = book(rev);
+    // Long dispersion: the short index row and the long stock rows cover both signs.
+    {
+        let a = book();
         let mut b = a.clone();
         let mut direct = 0.;
         let mut theta = 0.;
@@ -103,7 +96,7 @@ fn direct_buy_sell_prices_tie_out_and_vega_is_per_point_not_per_unit() {
 }
 #[test]
 fn common_shock_is_separated_from_relative_iv_and_handles_skew() {
-    let mut a = book(false);
+    let mut a = book();
     a.rows[0].call.vega *= 1.5;
     a.rows[0].raw = 100. * a.rows[0].qty as f64 * (a.rows[0].call.vega + a.rows[0].put.vega);
     a.rows[0].factor = a.rows[0].raw;
@@ -122,7 +115,7 @@ fn common_shock_is_separated_from_relative_iv_and_handles_skew() {
 }
 #[test]
 fn no_attribution_across_a_position_change_or_a_stale_quote() {
-    let a = book(false);
+    let a = book();
     let mutations: [fn(&mut Book); 8] = [
         |b| b.rows[0].qty += 1,
         |b| b.rows[1].call.id += 1,

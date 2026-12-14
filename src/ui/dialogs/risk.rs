@@ -4,7 +4,7 @@ impl Dashboard {
     pub(super) fn reprice(&mut self, ui: &mut Ui, s: &State) {
         let enabled = matches!(s.mode(now()), Mode::Live | Mode::Frozen);
         let top = region(ui, 76.);
-        let w = (top.width() - 2. * GAP) / 3.;
+        let w = (top.width() - GAP) / 2.;
         input(
             ui,
             rect(top.left(), top.top(), w, top.height()),
@@ -17,22 +17,15 @@ impl Dashboard {
         input(
             ui,
             rect(top.left() + w + GAP, top.top(), w, top.height()),
-            "SPX-IV (Punkte)",
+            "IV aller Legs (Punkte)",
             &mut self.shock.vol,
             -10.0..=40.,
             0.1,
             1,
         );
-        self.shock.stress = group(
-            ui,
-            rect(top.right() - w, top.top(), w, top.height()),
-            "Aktien-IV-Beta",
-            &["Regulär", "Stress"],
-            usize::from(self.shock.stress),
-        ) == 1;
         para(
             ui,
-            "IB bewertet jede Option zum Modellzeitpunkt im Ausgangszustand und mit isolierten sowie kombinierten Schocks. Das Faktor-Vega verwendet immer das reguläre IV-Beta.",
+            "IB bewertet jede Option zum Modellzeitpunkt im Ausgangszustand und mit isolierten sowie kombinierten Schocks. Die IV-Verschiebung gilt additiv für alle Legs, ohne Beta-Skalierung.",
             MUTED,
         );
         if !enabled {
@@ -53,7 +46,6 @@ impl Dashboard {
             self.shock = Shock {
                 spot: -5.,
                 vol: 8.,
-                stress: true,
             };
         }
         if button(
@@ -66,7 +58,6 @@ impl Dashboard {
             self.shock = Shock {
                 spot: 0.,
                 vol: 1.,
-                stress: false,
             };
         }
         if button(
@@ -84,8 +75,7 @@ impl Dashboard {
         }
         let Some(answer) = &s.reprice else { return };
         let r = &answer.result;
-        if r.shock.stress != self.shock.stress
-            || r.shock.vol != self.shock.vol
+        if r.shock.vol != self.shock.vol
             || r.shock.spot != self.shock.spot
         {
             return;
@@ -113,14 +103,9 @@ impl Dashboard {
         subtitle(
             ui,
             &format!(
-                "{} % Spot   ·   {} IV-Pkt.   ·   {}   ·   {} Legs",
+                "{} % Spot   ·   {} IV-Pkt. alle Legs   ·   {} Legs",
                 signed(r.shock.spot, 1),
                 signed(r.shock.vol, 1),
-                if r.shock.stress {
-                    "Stress-Beta"
-                } else {
-                    "IV-Beta"
-                },
                 r.legs
             ),
         );
@@ -180,84 +165,6 @@ impl Dashboard {
             "Kurs, IV und Wechselwirkung ergeben die gesamte Modell-P&L. Die lineare Schätzung verwendet die Ausgangs-Greeks der IB-Neubewertung. Der statische Ausgleich beruht auf den Deltas der ursprünglichen Aufnahme.",
             MUTED,
         );
-        if let Some(alternatives) = &r.corrections {
-            subtitle(ui, "Vega-Korrektur nach dem Schock");
-            let mut rows = Vec::new();
-            for (method, label) in [
-                (Method::Cost, "Spreadkosten"),
-                (Method::Buffer, "Halbes Band"),
-            ] {
-                if let Some(p) = alternatives.get(method) {
-                    rows.push(vec![
-                        format!("{}{}", label, if p.limited { " *" } else { "" }),
-                        p.contracts.to_string(),
-                        amount(p.crossing),
-                        percent(p.pct, 3),
-                        percent(p.stress_pct, 2),
-                    ]);
-                }
-            }
-            if !rows.is_empty() {
-                table(
-                    ui,
-                    &["Vorgabe", "Kontrakte", "Kosten", "Faktorrest", "Stress"],
-                    &rows,
-                );
-            }
-            if let Some(reason) = &alternatives.message {
-                para(ui, reason, AMBER);
-            }
-            if alternatives.cost.as_ref().is_some_and(|p| p.limited)
-                || alternatives.buffer.as_ref().is_some_and(|p| p.limited)
-            {
-                para(
-                    ui,
-                    "* Suchlimit erreicht. Günstigere Kombinationen sind möglich.",
-                    AMBER,
-                );
-            }
-        }
-        subtitle(ui, "Neugewichtung bei gleichen Strikes");
-        if let Some(q) = &r.resize {
-            details(
-                ui,
-                &[
-                    ("Kontrakte zum Ändern", q.contracts.to_string(), TEXT),
-                    ("Geschätzter halber Spread", amount(q.spread), TEXT),
-                    (
-                        "Faktorrest nach Anpassung",
-                        format!("{}  ·  {} %", cash(q.residual, 2), signed(q.pct, 2)),
-                        if q.pct.abs() <= s.plan.tolerance {
-                            MINT
-                        } else {
-                            RED
-                        },
-                    ),
-                    ("Abstand zum Zielgewicht", pct(q.distance), BODY),
-                ],
-            );
-            if !q.outside.is_empty() {
-                para(
-                    ui,
-                    format!(
-                        "Weiter als 5 % vom Strike entfernt   ·   {}",
-                        q.outside.join(", ")
-                    ),
-                    AMBER,
-                );
-            }
-            para(
-                ui,
-                "Diese Rechnung hält Strikes, OI-Limits und die heutigen Spreads fest. Die Mengen werden nicht übernommen.",
-                MUTED,
-            );
-        } else {
-            para(
-                ui,
-                "Mit den vorliegenden IB-Greeks ist keine belastbare Anpassung möglich.",
-                AMBER,
-            );
-        }
     }
 
     pub(super) fn delta(&mut self, ui: &mut Ui, s: &State) {
@@ -342,7 +249,7 @@ impl Dashboard {
                     },
                 ),
                 (
-                    "Zielband",
+                    "Startband",
                     format!("±{}", percent(s.plan.tolerance, 2)),
                     TEXT,
                 ),
@@ -427,15 +334,15 @@ impl Dashboard {
         details(
             ui,
             &[
-                ("SPXW   ·   Faktor-Vega", cash(b.index, 2), BODY),
-                ("Einzelwerte   ·   Faktor-Vega", cash(b.single, 2), BODY),
+                ("SPXW   ·   Vega (IB)", cash(b.index, 2), BODY),
+                ("Einzelwerte   ·   Vega (IB)", cash(b.single, 2), BODY),
                 (
-                    "Rest je SPX-IV-Punkt",
+                    "Vega-Rest je Vola-Punkt",
                     format!("{}   ·   {} %", cash(b.residual, 2), signed(b.pct, 3)),
                     color,
                 ),
                 (
-                    "Zielband",
+                    "Startband",
                     format!(
                         "±{}   ·   ±{}",
                         amount(b.index.abs() * target / 100.),
@@ -443,7 +350,15 @@ impl Dashboard {
                     ),
                     TEXT,
                 ),
-                ("Rest bei Stress-Betas", cash(b.stress, 2), BODY),
+                (
+                    "Faktor-Diagnose   ·   Rest mit IV-Betas",
+                    format!(
+                        "{}   ·   ±{} (1 SE)",
+                        cash(b.factor_residual, 2),
+                        amount(b.uncertainty)
+                    ),
+                    MUTED,
+                ),
             ],
         );
         if s.readings.is_empty() {
@@ -467,140 +382,6 @@ impl Dashboard {
                 MUTED,
             );
         }
-        let choices = &r.rebalance;
-        let compare = choices
-            .target
-            .as_ref()
-            .is_some_and(|p| !p.changes.is_empty())
-            || choices.cost.as_ref().is_some_and(|p| p.available());
-        if compare {
-            let a = region(ui, 48.);
-            left(
-                ui.painter(),
-                a.left(),
-                a.top() + 18.,
-                "Anpassung",
-                bold(16.),
-                TEXT,
-            );
-            let mode = segments(
-                ui,
-                rect(a.right() - 455., a.top(), 455., 35.),
-                "Vega-Anpassung",
-                &["Spreadkosten", "Halbes Band", "Zielgewichte"],
-                match self.method {
-                    Method::Cost => 0,
-                    Method::Buffer => 1,
-                    Method::Target => 2,
-                },
-            );
-            self.method = [Method::Cost, Method::Buffer, Method::Target][mode];
-        } else {
-            self.method = Method::Cost;
-        }
-        let proposal = choices.get(self.method);
-        if let Some(p) = proposal {
-            if let Some(block) = &p.blocked {
-                para(ui, block, RED);
-            }
-            if p.changes.is_empty() {
-                para(
-                    ui,
-                    if self.method == Method::Cost && in_band {
-                        "Der Rest liegt im Zielband. Für das Faktor-Vega ist keine Mengenänderung nötig."
-                    } else {
-                        "Die Mengen sind unverändert."
-                    },
-                    color,
-                );
-            } else {
-                if self.method != Method::Target {
-                    if self.method == Method::Buffer {
-                        para(
-                            ui,
-                            format!(
-                                "Korrektur auf höchstens ±{} als Reserve für die nächste Kursbewegung.",
-                                percent(target * 0.5, 3)
-                            ),
-                            BODY,
-                        );
-                    }
-                    if p.limited {
-                        para(
-                            ui,
-                            "Suchlimit erreicht. Angezeigt wird die günstigste gefundene Lösung. Eine günstigere Kombination ist möglich.",
-                            AMBER,
-                        );
-                    }
-                    if let Some(other) = &choices.target
-                        && other.blocked.is_none()
-                        && other.crossing > p.crossing + 0.005
-                    {
-                        para(
-                            ui,
-                            format!(
-                                "Gegenüber der Neugewichtung sinken die geschätzten Spreadkosten um {}. Deren Faktorrest wäre {}.",
-                                amount(other.crossing - p.crossing),
-                                percent(other.pct, 3)
-                            ),
-                            MINT,
-                        );
-                    }
-                }
-                para(
-                    ui,
-                    format!(
-                        "Rest {}   ·   {} Kontrakte   ·   Spreads {}   ·   Stress-Vega {}   ·   Abstand {}",
-                        percent(p.pct, 3),
-                        p.contracts,
-                        amount(p.crossing),
-                        percent(p.stress_pct, 2),
-                        pct(p.distance)
-                    ),
-                    if p.blocked.is_some() { AMBER } else { BODY },
-                );
-                let rows = p
-                    .changes
-                    .iter()
-                    .map(|z| {
-                        vec![
-                            z.symbol.clone(),
-                            signed((z.target - z.qty) as f64, 0),
-                            signed(z.qty as f64, 0),
-                            signed(z.target as f64, 0),
-                            amount(z.crossing),
-                        ]
-                    })
-                    .collect::<Vec<_>>();
-                table(
-                    ui,
-                    &["Symbol", "Aktuell", "Änderung", "Ziel", "Spreadkosten"],
-                    &rows,
-                );
-                para(
-                    ui,
-                    if self.method != Method::Target {
-                        "Die Suche minimiert die halben Spreads bei festem Index und gleichem Verfall. Die Korrektur hält das Faktorband, die Konzentrationsgrenzen und ±5 % Stress-Vega ein."
-                    } else {
-                        "Die Neugewichtung nähert die Aktien-Vegas erneut den ursprünglichen Zielgewichten an. Sie kann mehr Kontrakte und höhere Spreads erfordern."
-                    },
-                    MUTED,
-                );
-                para(
-                    ui,
-                    "Stück je Call und Put. Die App prüft die angezeigten Mengen mit einem neuen IB-Paket. Die Änderung betrifft nur das Modell.",
-                    MUTED,
-                );
-            }
-        } else {
-            para(
-                ui,
-                choices.message.as_deref().unwrap_or(if self.method==Method::Buffer{
-                    if in_band {"Der Rest liegt bereits im normalen Zielband. Die Korrektur startet erst außerhalb."}else{"Keine zulässige Lösung für das halbe Band gefunden."}
-                }else{"Derzeit keine neue Stückelung möglich."}),
-                AMBER,
-            );
-        }
         let a = region(ui, 40.);
         if button(
             ui,
@@ -619,20 +400,6 @@ impl Dashboard {
             Quiet,
         ) {
             self.open(Dialog::Model, s);
-        }
-        if button(
-            ui,
-            rect(a.right() - 193., a.top(), 193., 38.),
-            "Modell anpassen",
-            Icon::Scan,
-            if mode == Mode::Live && s.progress.is_none() && proposal.is_some_and(|p| p.available())
-            {
-                Primary
-            } else {
-                Off
-            },
-        ) {
-            self.perform(self.engine.rebalance(s, self.method), false);
         }
     }
 }

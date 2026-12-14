@@ -25,11 +25,7 @@ pub(super) fn csv(s: &State) -> anyhow::Result<String> {
     } else {
         r.checks.join(" / ")
     };
-    let side = if s.plan.reverse {
-        "Short Dispersion"
-    } else {
-        "Long Dispersion"
-    };
+    let side = "Long Dispersion";
     let dec = |x: f64| x.to_string().replace('.', ",");
     let time = |t: i64| {
         DateTime::<Utc>::from_timestamp(t, 0)
@@ -101,11 +97,7 @@ pub(super) fn pnl_csv(s: &State) -> anyhow::Result<String> {
     for line in rows.lines {
         let v = line.values;
         let record = [
-            quoted(if s.plan.reverse {
-                "Short Dispersion"
-            } else {
-                "Long Dispersion"
-            }),
+            quoted("Long Dispersion"),
             quoted(if active { "Vergleich" } else { "Nur Referenz" }),
             quoted(mode),
             quoted(&time(s.fixed)),

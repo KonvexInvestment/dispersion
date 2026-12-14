@@ -19,9 +19,13 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub index_oi: Option<u32>,
     pub max_spread: f64,
+    /// Start band for the raw vega residual, % of |index vega|.
     pub tolerance: f64,
-    pub reverse: bool,
     pub excluded: Vec<String>,
+    /// Read from settings of version 0.3 only. `true` meant short dispersion,
+    /// which this tool no longer models; such settings are refused.
+    #[serde(rename = "reverse", skip_serializing)]
+    pub legacy_short: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -31,9 +35,9 @@ impl Default for Settings {
             min_oi: 500,
             index_oi: None,
             max_spread: 12.,
-            tolerance: 1.,
-            reverse: false,
+            tolerance: 2.,
             excluded: vec![],
+            legacy_short: false,
         }
     }
 }
@@ -47,6 +51,10 @@ impl Settings {
     }
     pub fn validate(&self) -> Result<()> {
         ensure!(
+            !self.legacy_short,
+            "Gespeicherte Einstellung „Short Dispersion“ aus Version 0.3. Das Werkzeug rechnet nur noch Long Dispersion; Modell ungültig, bitte neu berechnen."
+        );
+        ensure!(
             matches!(self.count, 10 | 15),
             "Korbgröße muss 10 oder 15 sein"
         );
@@ -57,7 +65,7 @@ impl Settings {
             "OI-Untergrenze 100–100.000"
         );
         ensure!((1.0..=25.).contains(&self.max_spread), "Spreadlimit 1–25 %");
-        ensure!((0.05..=3.).contains(&self.tolerance), "Toleranz 0,05–3 %");
+        ensure!((0.05..=3.).contains(&self.tolerance), "Vega-Band 0,05–3 %");
         ensure!(
             self.excluded.len() <= 505
                 && self
@@ -144,8 +152,9 @@ impl Stock<'_> {
     pub fn capacity(&self) -> i32 {
         (self.pair.oi() as f64 * SHARE).floor() as i32
     }
+    /// Raw vega of one straddle, USD per vol point.
     pub fn unit(&self) -> f64 {
-        self.beta.level * self.pair.vega()
+        self.pair.vega()
     }
 }
 pub struct Fit<'a> {

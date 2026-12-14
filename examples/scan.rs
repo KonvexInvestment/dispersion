@@ -31,5 +31,7 @@ async fn main() -> anyhow::Result<()> {
     for err in &snap.issues {
         println!("{}: {}", err.symbol, err.reason)
     }
-    snap.save()
+    snap.save_to(std::path::Path::new(dispersion::market::SCAN_FILE))?;
+    println!("Gespeichert in {}", dispersion::market::SCAN_FILE);
+    Ok(())
 }

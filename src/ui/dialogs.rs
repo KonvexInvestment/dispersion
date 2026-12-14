@@ -144,13 +144,11 @@ impl Dashboard {
             Dialog::Scan => ("IB-Scan".into(), 742.),
             Dialog::Review => ("Neuen Scan vergleichen".into(), 790.),
             Dialog::Watchlist => ("TWS-Beobachtungsliste".into(), 620.),
-            Dialog::Journal => ("Sitzungsprotokoll · Faktor-Vega".into(), 824.),
-            Dialog::Walk => ("Vega-Hedges über mehrere Zeitfenster".into(), 837.),
+            Dialog::Journal => ("Sitzungsprotokoll · Vega-Rest".into(), 824.),
             Dialog::Shock => ("IB-Neubewertung".into(), 734.),
             Dialog::Delta => ("Delta je Basiswert".into(), 695.),
             Dialog::Detail => (format!("{}   ·   Straddle", self.inspected), 675.),
             Dialog::Compare => ("10 oder 15 Aktien".into(), 753.),
-            Dialog::Liquidity => ("Spreadkosten und Open Interest".into(), 864.),
             Dialog::Model => ("Modell und Datenbasis".into(), 680.),
             Dialog::Checks => ("Modellgrenzen".into(), 650.),
             Dialog::Adjust => ("Vega-Monitor".into(), 678.),
@@ -204,10 +202,8 @@ impl Dashboard {
                                 Dialog::Strategy
                                     | Dialog::Scan
                                     | Dialog::Review
-                                    | Dialog::Walk
                                     | Dialog::Shock
                                     | Dialog::Adjust
-                                    | Dialog::Liquidity
                             )
                         {
                             para(ui, e, RED);
@@ -231,12 +227,10 @@ impl Dashboard {
                             Dialog::Review => self.review(ui, s),
                             Dialog::Watchlist => self.watchlist(ui, s),
                             Dialog::Journal => self.journal(ui, s),
-                            Dialog::Walk => self.walk(ui, s),
                             Dialog::Shock => self.reprice(ui, s),
                             Dialog::Detail => self.inspect(ui, s),
                             Dialog::Delta => self.delta(ui, s),
                             Dialog::Compare => self.compare(ui, s),
-                            Dialog::Liquidity => self.liquidity(ui, s),
                             Dialog::Checks => self.checks(ui, s),
                             Dialog::Adjust => self.adjust(ui, s),
                             Dialog::Model => self.model(ui, s),

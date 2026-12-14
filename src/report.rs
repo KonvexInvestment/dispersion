@@ -1,7 +1,6 @@
 use crate::{
     hedge::{Book, Row, size},
     market::{Pair, Snapshot},
-    rebalance::{self, Alternatives, MAX_DEVIATION, MAX_DISTANCE, MAX_STRESS, MAX_WEIGHT},
     risk::{Diagnostics, Risk, diagnostics, scenarios},
     selection::{Candidate, Fit, Settings, select},
 };
@@ -17,7 +16,6 @@ pub struct Report {
     pub risk: Risk,
     pub checks: Vec<String>,
     pub notes: Vec<String>,
-    pub rebalance: Alternatives,
     pub oldest: i64,
     pub latest: i64,
     pub history_end: chrono::NaiveDate,
@@ -60,7 +58,7 @@ fn revalue(fit: &Fit<'_>, base: &[Holding], settings: &Settings) -> Result<Book>
             .iter()
             .find(|r| r.call == p.call.id && r.put == p.put.id)
             .context("Falscher Kontrakt im Update")?;
-        let sign = if (i == 0) == settings.reverse { 1 } else { -1 };
+        let sign = if i == 0 { -1 } else { 1 };
         ensure!(
             r.qty.signum() == sign
                 && r.qty.unsigned_abs() <= 20_000_000
@@ -153,13 +151,12 @@ fn evaluate(
     }
     // A liquidity collapse may prevent opening a new position. It must not
     // prevent marking the risk of a position that is already being followed.
-    let (book, proposal, adjustment_error) = match (pinned, size(&fit, s)) {
-        (None, Ok(proposal)) => (proposal.clone(), Some(proposal), None),
+    let (book, adjustment_error) = match (pinned, size(&fit, s)) {
+        (None, Ok(proposal)) => (proposal, None),
         (None, Err(e)) => return Err(e),
-        (Some(prev), Ok(proposal)) => (revalue(&fit, prev, s)?, Some(proposal), None),
+        (Some(prev), Ok(_)) => (revalue(&fit, prev, s)?, None),
         (Some(prev), Err(e)) => (
             revalue(&fit, prev, s)?,
-            None,
             Some(format!("Keine neue Stückelung möglich. {e:#}")),
         ),
     };
@@ -206,10 +203,7 @@ fn evaluate(
         checks.push("Auswahl älter als 24 h. Vollständigen IB-Scan erneuern".into());
     }
     if book.pct.abs() > s.tolerance {
-        checks.push("Faktor-Vega außerhalb des Zielbands".into())
-    }
-    if book.distance > MAX_DISTANCE {
-        checks.push("Gewichtsabweichung über 15 %".into())
+        checks.push("Vega-Rest außerhalb des Bands".into())
     }
     if !d.current_valid {
         checks.push("Korrelationsproxy außerhalb der Gleichkorrelationsgrenzen".into())
@@ -241,30 +235,18 @@ fn evaluate(
                 r.class, r.oi, min_oi
             ));
         }
-        if (r.strike / r.spot - 1.).abs() > 0.05 {
-            checks.push(format!("{} mehr als 5 % vom Strike entfernt", r.symbol));
+        let delta = r.call.delta + r.put.delta;
+        if delta.abs() > crate::admission::MAX_STRADDLE_DELTA {
+            checks.push(format!("{} · Straddle-Delta {delta:+.3} über ±0,10", r.class));
         }
-    }
-    if book
-        .rows
-        .iter()
-        .any(|r| (r.weight - r.target).abs() > MAX_DEVIATION)
-    {
-        checks.push("Mindestens ein Korbgewicht weicht um über 6 Pp. ab".into());
-    }
-    if book.rows.iter().any(|r| r.weight > MAX_WEIGHT) {
-        checks.push("Einzeltitel über 27 % des Aktien-Vegas".into())
     }
     if book.rows[1..]
         .iter()
-        .map(|r| r.cap as f64 * (r.call.vega + r.put.vega) * 100. * r.beta.level)
+        .map(|r| r.cap as f64 * (r.call.vega + r.put.vega) * 100.)
         .sum::<f64>()
         < book.index.abs() * (1. - s.tolerance / 100.)
     {
-        checks.push("OI-Kapazität reicht für das Zielband nicht aus".into());
-    }
-    if book.stress.abs() / book.index.abs() > MAX_STRESS {
-        checks.push("Stress-Vega über 5 % des Index-Vegas".into())
+        checks.push("OI-Kapazität reicht für das Vega-Band nicht aus".into());
     }
     if book.uncertainty / book.index.abs() > 0.1 {
         notes.push("Gleichgerichteter β-Fehler über 10 % des Index-Vegas".into())
@@ -272,14 +254,12 @@ fn evaluate(
     if book.rows.iter().any(|r| r.beta.se > 0.5 * r.beta.level) {
         notes.push("Mindestens ein IV-Beta ist schwach bestimmt".into())
     }
-    let rebalance = rebalance::alternatives(&book, s, proposal.as_ref());
     Ok(Report {
         book,
         diag: d,
         risk,
         checks,
         notes,
-        rebalance,
         oldest,
         latest,
         history_end: hist,

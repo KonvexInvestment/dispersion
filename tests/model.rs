@@ -9,10 +9,10 @@ use dispersion::{
     shock::Shock,
 };
 #[test]
-fn happy_path_units_rounding_and_reversed_signs() {
+fn happy_path_units_rounding_and_long_signs() {
     let snap = fixture();
     for count in [10, 15] {
-        let mut s = Settings {
+        let s = Settings {
             count,
             ..Default::default()
         };
@@ -53,12 +53,8 @@ fn happy_path_units_rounding_and_reversed_signs() {
                 .iter()
                 .all(|z| (z.index + z.basket - z.pnl).abs() < 1e-8)
         );
-        s.reverse = true;
-        let inv = analyze(&snap, &s, None, None).unwrap();
-        assert_eq!(r.book.theta, -inv.book.theta);
-        assert_eq!(r.book.crossing, inv.book.crossing);
-        for (u, v) in r.risk.scenarios.iter().zip(&inv.risk.scenarios) {
-            assert!((u.pnl + v.pnl).abs() < 1e-7);
+        assert!(r.book.rows[0].qty < 0 && r.book.rows[1..].iter().all(|x| x.qty > 0));
+        for u in &r.risk.scenarios {
             assert!((u.pnl - u.after_cost - 2. * r.book.crossing).abs() < 1e-7);
         }
     }
@@ -156,15 +152,7 @@ fn drift_keeps_original_lots_even_in_a_large_move() {
                 .qty
         );
     }
-    assert!(u.checks.iter().any(|s| s.contains("Strike")));
-    let full = u.rebalance.target.as_ref().unwrap();
-    assert!(!full.changes.is_empty());
-    assert!(full.pct.abs() < u.book.pct.abs());
-    assert!(full.blocked.is_some() && u.rebalance.cost.is_none());
-    for z in &full.changes {
-        // Two legs, 10 cents spread each, 100 shares, one-way from mid.
-        assert!((z.crossing - 10. * f64::from(z.qty.abs())).abs() < 1e-8);
-    }
+    assert!(u.checks.iter().any(|s| s.contains("Vega-Rest")));
     live[0].call.id += 1000;
     assert!(analyze(&x, &s, Some(&live), Some(&r.book.holdings())).is_err());
     live.pop();
@@ -196,7 +184,6 @@ fn bad_settings_and_shocks_are_rejected() {
         Shock {
             spot: -120.,
             vol: 1.,
-            stress: false
         }
         .validate()
         .is_err()
@@ -293,17 +280,6 @@ fn iv_comparison_calibrates_before_the_twenty_day_window() {
     assert!((b.raw.loading - 3000.).abs() < 1e-7);
     assert!((b.factor.loading - 3000.).abs() < 1e-7);
     assert!(b.raw.worst < 0. && b.raw.rms > 0.);
-    let reverse = Settings {
-        reverse: true,
-        ..settings
-    };
-    let other = analyze(&snap, &reverse, None, None)
-        .unwrap()
-        .diag
-        .comparison
-        .unwrap();
-    assert!((other.raw.loading + b.raw.loading).abs() < 1e-7);
-    assert!((other.factor.rms - b.factor.rms).abs() < 1e-7);
 }
 
 #[test]
@@ -317,43 +293,6 @@ fn illiquid_index_is_never_reported_as_clear_even_when_vega_is_flat() {
             .iter()
             .any(|e| e.contains("SPXW") && e.contains("356") && e.contains("500"))
     );
-}
-
-#[test]
-fn shock_turnover_is_hypothetical_and_checks_strike_distance() {
-    let snap = fixture();
-    for reverse in [false, true] {
-        let cfg = Settings {
-            reverse,
-            ..Settings::default()
-        };
-        let r = analyze(&snap, &cfg, None, None).unwrap();
-        let held = r.book.holdings();
-        let mut risk: Vec<_> = r
-            .book
-            .rows
-            .iter()
-            .map(|x| (x.symbol.clone(), x.factor))
-            .collect();
-        let unchanged = r.book.resize(&risk, 0., cfg.tolerance).unwrap();
-        assert_eq!(unchanged.contracts, 0);
-        assert!(unchanged.spread.abs() < 1e-8);
-        assert!((unchanged.pct - r.book.pct).abs() < 1e-7);
-        risk[0].1 *= 0.5;
-        let resize = r.book.resize(&risk, -10., cfg.tolerance).unwrap();
-        assert!(resize.pct.abs() <= cfg.tolerance);
-        assert_eq!(resize.outside.len(), 11);
-        assert_eq!(resize.contracts, 60);
-        assert!((resize.spread - 300.).abs() < 1e-6);
-        for (old, new) in held.iter().zip(r.book.holdings()) {
-            assert_eq!(old.qty, new.qty);
-        }
-        risk[0].1 = 0.;
-        assert!(r.book.resize(&risk, 0., cfg.tolerance).is_none());
-        risk[0].1 = 1500.;
-        risk.swap(1, 2);
-        assert!(r.book.resize(&risk, 0., cfg.tolerance).is_none());
-    }
 }
 
 #[test]
@@ -374,7 +313,6 @@ fn portfolio_marks_even_when_a_new_lot_is_no_longer_feasible() {
     batch[1].call.vega *= 1.14;
     assert!(analyze(&s, &plan, Some(&batch), None).is_err());
     let marked = analyze(&s, &plan, Some(&batch), Some(&r.book.holdings())).unwrap();
-    assert!(marked.rebalance.target.is_none() && marked.rebalance.cost.is_none());
     assert!(marked.checks.iter().any(|e| e.contains("Stückelung")));
     assert!(marked.checks.iter().any(|e| e.contains("OI-Limit")));
     assert_ne!(r.book.residual, marked.book.residual);
@@ -382,7 +320,6 @@ fn portfolio_marks_even_when_a_new_lot_is_no_longer_feasible() {
     assert!(analyze(&s, &plan, Some(&batch), None).is_err());
     let zero = analyze(&s, &plan, Some(&batch), Some(&r.book.holdings())).unwrap();
     assert!(zero.checks.iter().any(|e| e.contains("OI 0 unter")));
-    assert!(zero.rebalance.target.is_none() && zero.rebalance.cost.is_none());
     batch[1].oi_time = 0;
     assert!(analyze(&s, &plan, Some(&batch), Some(&r.book.holdings())).is_err());
 }

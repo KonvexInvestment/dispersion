@@ -40,8 +40,6 @@ enum Action {
     StageScan,
     AssertStage(bool, bool),
     CheckPnl,
-    CheckLiquidity,
-    CheckWalk,
     CheckJournal,
     CheckTerms,
     CheckList,
@@ -66,11 +64,8 @@ impl Driver {
         let profile = env::var("DISPERSION_QA").unwrap_or_default();
         let mut steps=match profile.as_str(){
             "journal"=>vec![Click("Kennzahl Faktor-Vega / Pkt."),Click("Protokoll"),Shot("journal-empty"),Close,Replay,Click("Kennzahl Faktor-Vega / Pkt."),Click("Protokoll"),CheckJournal,Shot("journal"),Close,Click("IB-Daten"),Scroll(655.),Shot("journal-link"),Click("Sitzungsprotokoll"),CheckJournal,Shot("journal-data"),Close],
-            "walk"=>vec![Click("Risiko"),Scroll(640.),Click("Weitere Zeitfenster"),Wait,CheckWalk,Shot("walk"),Close],
             "watchlist"=>vec![Verify(10),Scroll(610.),Click("TWS-Liste"),Shot("watchlist"),Close,Click("IB-Daten"),Click("Aktienliste"),Click("Listentext"),Replace("SYm, BAD, SMART".into()),Shot("list-error"),Click("Listentext"),Replace(["AAPL","AMZN","NVDA","META","MS","UNH","LRCX","KO","CSCO","SBUX"].iter().map(|sym|format!("DES, {sym}, STK, SMART,,,,")).collect::<Vec<_>>().join("\n")),Shot("list-tws"),Click("Liste speichern"),Shot("tws-import")],
             "review"=>vec![Verify(10),StageScan,Wait,AssertStage(true,false),Shot("notice"),Click("Hinweis Vergleichen"),Shot("preview"),Click("Scan verwerfen"),AssertStage(false,false),StageScan,Wait,Click("Hinweis Vergleichen"),Click("Scan übernehmen"),Wait,Verify(10),AssertStage(false,true),Shot("adopted")],
-            "liquidity"=>vec![Verify(10),Click("Korbwahl"),Click("Kosten & OI"),Wait,Shot("liquidity"),Click("Filtervariante 1"),Shot("limited"),Click("Filtervariante 2"),Shot("oi2000"),Click("Filter anwenden"),Wait,Verify(10),CheckLiquidity,Shot("liquid-basket")],
-            "reload-liquidity"=>vec![Verify(10),CheckLiquidity,Click("Strategie"),Shot("split-oi")],
             "pnl"|"pnl15"=>vec![Click("P&L"),CheckPnl,Shot("reference"),SimulatePnl,CheckPnl,Shot("pnl"),Scroll(520.),Click("Beiträge-IB-Greeks"),Shot("pnl-greeks"),Click("P&L SPXW"),Shot("pnl-detail"),Close],
             "prepare15"=>vec![Verify(10),Click("Strategie"),Click("Korbgröße-15 Aktien"),Click("Korb berechnen"),Wait,Verify(15),Shot("prepared")],
             "disconnect"=>vec![Verify(10),Click("Kurse laden"),Wait,CheckDisconnect,Shot("disconnected"),Click("IB-Daten"),Shot("unavailable")],
@@ -272,14 +267,6 @@ impl Dashboard {
                 std::fs::write(qa.dir.join("offline-journal.csv"), csv).unwrap();
                 println!("QA-Protokoll {totals:?}");
             }
-            CheckWalk => {
-                let test = s.walk.as_ref().unwrap();
-                assert_eq!(test.days, 140);
-                assert!(test.gaps.is_empty());
-                assert_eq!(test.windows.len(), 7);
-                assert!(test.windows.iter().all(|w| w.names.len() == s.plan.count));
-                println!("QA-Gegenprobe · {} Titel, {} Tage", s.plan.count, test.days);
-            }
             StageScan => self.engine.exercise_preview(),
             AssertStage(staged, accepted) => {
                 assert_eq!(s.preview.is_some(), staged);
@@ -292,15 +279,6 @@ impl Dashboard {
                 println!(
                     "QA-Scan · Vorschau {staged} · übernommen {accepted} · {n} Paare auf der Platte"
                 );
-            }
-            CheckLiquidity => {
-                assert_eq!(s.plan.min_oi, 2_000);
-                assert_eq!(s.plan.required_oi("SPX"), 500);
-                let r = s.report.as_ref().unwrap();
-                assert!(r.book.rows[1..].iter().all(|r| r.oi >= 2_000));
-                assert!(r.checks.is_empty());
-                assert!(!s.has_mark());
-                assert!(s.liquidity.is_none());
             }
             SimulatePnl => self.engine.exercise_pnl(),
             CheckPnl => {
@@ -416,9 +394,8 @@ impl Dashboard {
                 assert_eq!(csv.lines().count(), 2 * (n + 1) + 1);
                 assert!(csv.lines().all(|l| l.split(';').count() == 30));
                 println!(
-                    "{} Aktien, umgekehrt {}, Faktorrest {:.5} %, {} CSV-Legs",
+                    "{} Aktien, Vega-Rest {:.5} %, {} CSV-Legs",
                     n,
-                    s.plan.reverse,
                     r.book.pct,
                     csv.lines().count() - 1
                 );

@@ -176,68 +176,6 @@ fn fixed_quotes_reject_shuffled_inputs_only_if_identity_mode_or_clock_differs() 
     }
 }
 #[test]
-fn correction_is_exactly_the_displayed_trade_or_it_is_rejected() {
-    let s = trading_scan();
-    for reverse in [true, false] {
-        let plan = Settings {
-            reverse,
-            ..Default::default()
-        };
-        let start = analyze(&s, &plan, None, None).unwrap();
-        let pinned = start.book.holdings();
-        let mut quotes = packet(&s, &start, s.captured + 6);
-        let in_band = quotes.clone();
-        quotes[0].call.vega *= 1.078;
-        quotes[0].put.vega *= 1.078;
-        let drift = analyze(&s, &plan, Some(&quotes), Some(&pinned)).unwrap();
-        for method in [Method::Cost, Method::Buffer, Method::Target] {
-            let expected = drift.rebalance.get(method).unwrap();
-            let approved =
-                verify_rebalance(&s, &plan, &drift, &quotes, &expected.holdings, method).unwrap();
-            assert!(expected.available());
-            assert!((approved.book.pct - expected.pct).abs() < 1e-8);
-            assert!(
-                (100. * approved.book.stress / approved.book.index.abs() - expected.stress_pct)
-                    .abs()
-                    < 1e-8
-            );
-            assert!((approved.book.distance - expected.distance).abs() < 1e-8);
-            assert_eq!(expected.holdings[0], pinned[0]);
-            assert!(
-                approved
-                    .book
-                    .holdings()
-                    .iter()
-                    .all(|h| expected.holdings.contains(h))
-            );
-            assert!(verify_rebalance(&s, &plan, &drift, &quotes, &pinned, method).is_err());
-            if method != Method::Target {
-                assert!(
-                    verify_rebalance(&s, &plan, &drift, &in_band, &expected.holdings, method)
-                        .is_err()
-                );
-            }
-            let mut wider = quotes.clone();
-            wider.iter_mut().skip(1).for_each(|p| p.call.ask += 0.01);
-            assert!(
-                format!(
-                    "{:#}",
-                    verify_rebalance(&s, &plan, &drift, &wider, &expected.holdings, method)
-                        .unwrap_err()
-                )
-                .contains("Spreadkosten")
-            );
-        }
-        assert!(
-            drift.rebalance.cost.as_ref().unwrap().crossing
-                <= drift.rebalance.buffer.as_ref().unwrap().crossing
-        );
-        assert!(drift.rebalance.buffer.as_ref().unwrap().pct.abs() <= plan.tolerance * 0.5);
-        assert!(start.rebalance.cost.unwrap().changes.is_empty());
-    }
-}
-
-#[test]
 fn overriding_the_port_keeps_the_position_and_does_not_trigger_a_cold_scan() {
     let s = fixture();
     let dir = Folder::new();
@@ -360,7 +298,6 @@ fn a_reopened_model_preserves_quantities_conids_and_marks_without_live_status() 
     let s = fixture();
     let plan = Settings {
         count: 15,
-        reverse: true,
         ..Settings::default()
     };
     let r = analyze(&s, &plan, None, None).unwrap();
@@ -722,7 +659,7 @@ fn journal_can_retain_a_whole_session_independently_of_the_sixty_point_chart() {
         }
         r.latest = t + 2;
         r.oldest = t;
-        r.book.pct = if i % 3 == 0 { 1.01 } else { -1.0 };
+        r.book.pct = if i % 3 == 0 { 2.01 } else { -2.0 };
         r.book.residual = r.book.pct * r.book.index.abs() / 100.;
         s.tick_at(0, Ok(r.clone()), t + 3);
     }
@@ -742,4 +679,43 @@ fn journal_can_retain_a_whole_session_independently_of_the_sixty_point_chart() {
     assert_eq!(s.readings.len(), 60);
     assert_eq!(s.basis.as_ref().unwrap().book.holdings(), qty);
     assert_eq!(s.report.as_ref().unwrap().book.holdings(), qty);
+}
+
+#[test]
+fn a_legacy_short_model_is_refused_but_its_checkpoint_is_kept_and_protected() {
+    let dir = Folder::new();
+    let s = fixture();
+    let holdings = analyze(&s, &Settings::default(), None, None)
+        .unwrap()
+        .book
+        .holdings();
+    let mut checkpoint = serde_json::to_value(Checkpoint {
+        snap: &s,
+        model: Saved {
+            plan: Settings::default(),
+            scan: s.captured,
+            fixed: s.captured,
+            holdings,
+            marks: None,
+        },
+    })
+    .unwrap();
+    // Settings written by version 0.3 for a short dispersion book.
+    checkpoint["model"]["plan"]["reverse"] = serde_json::Value::Bool(true);
+    let path = dir.0.join("latest.json");
+    let bytes = serde_json::to_vec(&checkpoint).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let v = State::from_dir(&dir.0, None, false).unwrap();
+    assert!(v.report.is_none());
+    assert!(v.issue.as_deref().unwrap().contains("Short Dispersion"));
+    assert!(v.has_model && v.review_scan(), "a new scan must wait for acceptance");
+    assert_eq!(fs::read(&path).unwrap(), bytes, "loading never rewrites the checkpoint");
+    // reverse = false from version 0.3 is read as long dispersion.
+    checkpoint["model"]["plan"]["reverse"] = serde_json::Value::Bool(false);
+    fs::write(&path, serde_json::to_vec(&checkpoint).unwrap()).unwrap();
+    let v = State::from_dir(&dir.0, None, false).unwrap();
+    assert!(v.report.is_some(), "{:?}", v.issue);
+    assert!(!v.plan.legacy_short);
+    let saved = serde_json::to_string(&v.plan).unwrap();
+    assert!(!saved.contains("reverse"), "{saved}");
 }

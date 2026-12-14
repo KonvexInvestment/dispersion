@@ -6,7 +6,7 @@ use chrono::{NaiveDate, Utc};
 use dispersion::{
     ib::{self, Feed, InterestCheck, Term},
     market::{Pair, Snapshot, default_expiry, parse_universe, today, universe},
-    rebalance::{MAX_DEVIATION, MAX_DISTANCE, MAX_STRESS, MAX_WEIGHT, Method, quote_blocker},
+    admission,
     report::{Holding, Report, analyze, mark_frozen},
     selection::Settings,
     shock::{Response as ShockResult, Shock},
@@ -118,13 +118,14 @@ pub struct State {
     pub calendar: Option<Arc<Calendar>>,
     pub coverage: BTreeMap<NaiveDate, Arc<Coverage>>,
     pub reprice: Option<Arc<Repriced>>,
-    pub liquidity: Option<Arc<dispersion::liquidity::Study>>,
-    pub walk: Option<Arc<dispersion::walk::Test>>,
     pub preview: Option<Arc<Model>>,
     pub generation: u64,
     pub universe: usize,
     pub readings: VecDeque<Observation>,
     pub journal: Arc<Journal>,
+    /// A model checkpoint exists on disk, whether or not it can be valued.
+    /// A new scan never replaces it without an explicit acceptance.
+    pub has_model: bool,
     live: bool,
     // Only keep the marks from the most recent explicit model sizing on disk.
     // The automatic monitor never overwrites those marks or changes quantities.
@@ -258,7 +259,9 @@ impl State {
         let mut report = None;
         let mut marks = None;
         let mut snap = None;
+        let mut has_model = dir.join("plan.json").exists();
         if path.exists() {
+            has_model = true;
             let restored = fs::read(&path).map_err(anyhow::Error::from).and_then(|b| {
                 let v: Restored = serde_json::from_slice(&b)?;
                 v.snap.validate()?;
@@ -355,16 +358,19 @@ impl State {
             calendar: None,
             coverage: BTreeMap::new(),
             reprice: None,
-            liquidity: None,
-            walk: None,
             preview: None,
             generation: 0,
             universe,
             readings: VecDeque::new(),
             journal: Arc::default(),
+            has_model,
             live: false,
             marks,
         })
+    }
+    /// A scan result becomes a preview whenever any checkpoint exists.
+    pub fn review_scan(&self) -> bool {
+        self.report.is_some() || self.has_model
     }
     pub fn proposed_expiry(&self) -> NaiveDate {
         let day = today();
@@ -479,6 +485,7 @@ impl State {
             self.port = model.snap.port;
         }
         self.snap = Some(model.snap);
+        self.has_model = true;
         self.plan = model.plan;
         self.fixed = model.fixed;
         self.report = model.report;
@@ -494,8 +501,6 @@ impl State {
             self.record(false, Origin::Model);
         }
         self.reprice = None;
-        self.liquidity = None;
-        self.walk = None;
         self.preview = None;
         self.calendar = None;
         self.coverage.clear();
@@ -596,8 +601,6 @@ pub struct Engine(Arc<Mutex<Inner>>);
 enum Change {
     Model(Box<Model>),
     Preview(Arc<Model>),
-    Liquidity(dispersion::liquidity::Study),
-    Walk(dispersion::walk::Test),
     Refresh(Checked),
     Calendar(Calendar),
     Coverage(NaiveDate, Coverage),
@@ -606,8 +609,6 @@ enum Change {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Job {
     Scan,
-    Liquidity,
-    Walk,
     Plan,
     Refresh,
     Reprice,
@@ -687,30 +688,6 @@ impl Engine {
         assert!(state.readings[32].gap);
         let after = state.report.as_ref().unwrap();
         assert!(after.book.pct.abs() > state.plan.tolerance);
-        assert!(
-            after
-                .rebalance
-                .target
-                .as_ref()
-                .is_some_and(|p| !p.changes.is_empty())
-        );
-        for (case, option) in [
-            ("Kosten", &after.rebalance.cost),
-            ("Halbes Band", &after.rebalance.buffer),
-            ("Zielgewichte", &after.rebalance.target),
-        ] {
-            if let Some(v) = option {
-                println!(
-                    "{case} · {} Kontrakte · {:.2} USD · {:.4} % Rest · {:.3} % Stress · {:.2} % Abstand · Suchlimit {}",
-                    v.contracts,
-                    v.crossing,
-                    v.pct,
-                    v.stress_pct,
-                    v.distance * 100.,
-                    v.limited
-                );
-            }
-        }
         assert!(fixed.iter().all(|h| {
             after
                 .book
@@ -861,7 +838,7 @@ impl Engine {
                     inner.state.coverage.remove(&d);
                 }
                 Job::Scan => inner.state.preview = None,
-                Job::Plan | Job::Refresh | Job::Liquidity | Job::Walk => {}
+                Job::Plan | Job::Refresh => {}
             }
             inner.state.issue = None;
             inner.state.progress = Some(Progress::new(label, scan));
@@ -893,8 +870,6 @@ impl Engine {
             match completion {
                 Ok(Change::Model(m)) => state.publish(*m),
                 Ok(Change::Preview(m)) => state.preview = Some(m),
-                Ok(Change::Liquidity(v)) => state.liquidity = Some(Arc::new(v)),
-                Ok(Change::Walk(v)) => state.walk = Some(Arc::new(v)),
                 Ok(Change::Refresh(v)) => state.refresh_completed(v),
                 Ok(Change::Calendar(v)) => {
                     state.calendar = Some(Arc::new(v));
@@ -993,6 +968,7 @@ impl Engine {
             "Verfall muss 7 bis 100 Tage entfernt liegen."
         );
         let engine = self.clone();
+        let review = state.review_scan();
         self.task(
             "TWS verbinden",
             Job::Scan,
@@ -1017,11 +993,11 @@ impl Engine {
                     if !snap.frozen {
                         progress("Korb gemeinsam aktualisieren", 0, state.plan.count + 1);
                     }
-                    finish_scan(&feed, snap, state.plan, state.report.is_some()).await
+                    finish_scan(&feed, snap, state.plan, review).await
                 }
                 .await;
                 feed.close().await;
-                result.map(|m| m.scan_result(state.report.is_some()))
+                result.map(|m| m.scan_result(review))
             },
         )
     }
@@ -1073,73 +1049,11 @@ impl Engine {
         })
     }
 
-    pub fn rolling_test(&self) -> Result<()> {
-        let state = self.view();
-        if state.walk.is_some() {
-            return Ok(());
-        }
-        let snap = state.snap.context("Scan fehlt")?;
-        let index = state
-            .basis
-            .as_ref()
-            .context("Ausgangskorb fehlt")?
-            .book
-            .index;
-        self.task("Zeitfenster berechnen", Job::Walk, 60, async move {
-            let result = tokio::task::spawn_blocking(move || {
-                dispersion::walk::compare(&snap, &state.plan, index)
-            })
-            .await??;
-            Ok(Change::Walk(result))
-        })
-    }
-
-    pub fn compare_liquidity(&self) -> Result<()> {
-        let state = self.view();
-        if state.liquidity.is_some() {
-            return Ok(());
-        }
-        let snap = state.snap.context("Scan fehlt")?;
-        self.task(
-            "Mindest-OI und Spreads vergleichen",
-            Job::Liquidity,
-            120,
-            async move {
-                let v = tokio::task::spawn_blocking(move || {
-                    dispersion::liquidity::compare(&snap, &state.plan)
-                })
-                .await??;
-                Ok(Change::Liquidity(v))
-            },
-        )
-    }
-
     pub fn apply(&self, plan: Settings) -> Result<()> {
-        self.size_with_plan(plan, false)
+        self.size_with_plan(plan)
     }
 
-    pub fn apply_liquidity(
-        &self,
-        shown: &Arc<dispersion::liquidity::Study>,
-        index: usize,
-    ) -> Result<()> {
-        let current = self.view().liquidity.context("Vergleich fehlt")?;
-        ensure!(
-            Arc::ptr_eq(&current, shown),
-            "Korb hat sich geändert. Bitte erneut vergleichen."
-        );
-        let choice = current
-            .variants
-            .get(index)
-            .context("Filtervariante fehlt")?;
-        ensure!(
-            index > 0 && choice.blocker.is_none() && choice.checks.is_empty(),
-            "Filtervariante enthält Risikohinweise."
-        );
-        self.size_with_plan(choice.plan.clone(), true)
-    }
-
-    fn size_with_plan(&self, plan: Settings, strict: bool) -> Result<()> {
+    fn size_with_plan(&self, plan: Settings) -> Result<()> {
         plan.validate()?;
         let state = self.view();
         let snap = state.snap.context("Erst IB-Daten laden.")?;
@@ -1166,7 +1080,7 @@ impl Engine {
                 );
                 (preview, None, snap.captured)
             };
-            admit_plan(&r, &plan, strict)?;
+            admit(&r, &plan)?;
             Ok(Change::Model(Box::new(Model {
                 snap,
                 plan,
@@ -1178,46 +1092,6 @@ impl Engine {
             })))
         })
     }
-    pub fn rebalance(&self, shown: &State, method: Method) -> Result<()> {
-        let latest = self.view();
-        let r = shown.report.clone().context("Kein aktiver Korb")?;
-        ensure!(
-            latest.generation == shown.generation
-                && latest.report.as_ref().is_some_and(|v| Arc::ptr_eq(v, &r)),
-            "Neues IB-Paket eingetroffen. Bitte Vorschlag erneut prüfen."
-        );
-        ensure!(
-            latest.mode(now()) == Mode::Live,
-            "Anpassungen benötigen aktuelle Live-Kurse."
-        );
-        let next = r
-            .rebalance
-            .get(method)
-            .filter(|p| p.available())
-            .context("Keine zulässige Änderung")?
-            .holdings
-            .clone();
-        let snap = latest.snap.context("Scan fehlt")?;
-        let plan = latest.plan;
-        self.task("Mengen bei IB prüfen", Job::Plan, 35, async move {
-            let feed = Feed::connect(latest.port, 19616).await?;
-            let result = feed.monitor(selected(&snap, &r)).await;
-            feed.close().await;
-            let pairs = result?;
-            let verified = verify_rebalance(&snap, &plan, &r, &pairs, &next, method)?;
-            current(&snap, &verified)?;
-            Ok(Change::Model(Box::new(Model {
-                snap,
-                plan,
-                fixed: verified.latest,
-                report: Some(Arc::new(verified)),
-                marks: Some(Arc::new(pairs)),
-                live: true,
-                issue: None,
-            })))
-        })
-    }
-
     pub fn reprice(&self, shock: Shock) -> Result<()> {
         shock.validate()?;
         let state = self.view();
@@ -1228,10 +1102,9 @@ impl Engine {
         );
         let s = state.snap.context("Keine Daten")?;
         let r = state.report.context("Kein Korb")?;
-        let plan = state.plan;
         self.task("IB berechnet Optionspreise", Job::Reprice, 45, async move {
             let feed = Feed::connect(state.port, 19615).await?;
-            let result = ShockResult::calculate(&feed, &r.book, s.expiry, shock, &plan).await;
+            let result = ShockResult::calculate(&feed, &r.book, s.expiry, shock).await;
             feed.close().await;
             Ok(Change::Reprice(Arc::new(Repriced {
                 result: result?,
@@ -1375,82 +1248,10 @@ fn current(s: &Snapshot, r: &Report) -> Result<()> {
     );
     Ok(())
 }
-/// Recheck exactly the quantities the user saw. Never silently substitute a
-/// different hedge if quotes move between display and the second IB packet.
-fn verify_rebalance(
-    s: &Snapshot,
-    plan: &Settings,
-    before: &Report,
-    quotes: &[Pair],
-    next: &[Holding],
-    method: Method,
-) -> Result<Report> {
-    let preview = before
-        .rebalance
-        .get(method)
-        .filter(|p| p.available())
-        .context("Anpassung nicht verfügbar")?;
-    ensure!(
-        preview.holdings == next,
-        "Anpassung weicht von der Anzeige ab."
-    );
-    let current = analyze(s, plan, Some(quotes), Some(&before.book.holdings()))?;
-    if method != Method::Target {
-        ensure!(
-            current.book.pct.abs() > plan.tolerance
-                || current.book.rows.iter().any(|r| r.qty.abs() > r.cap),
-            "Das Modell ist wieder im Zielband. Bisherige Mengen beibehalten."
-        );
-    }
-    let after = analyze(s, plan, Some(quotes), Some(next))?;
-    admit(&after, plan)?;
-    ensure!(
-        method != Method::Buffer || after.book.pct.abs() <= plan.tolerance * 0.5,
-        "Die angezeigten Mengen würden das halbe Zielband inzwischen verfehlen."
-    );
-    ensure!(
-        after.book.distance <= MAX_DISTANCE
-            && after.book.stress.abs() / after.book.index.abs() <= MAX_STRESS
-            && after.book.rows[1..]
-                .iter()
-                .all(|r| r.weight <= MAX_WEIGHT && (r.weight - r.target).abs() <= MAX_DEVIATION),
-        "Stress-Vega oder Konzentration überschreitet inzwischen die Grenzen."
-    );
-    let actual = dispersion::turnover::between(&current.book, &after.book)?;
-    ensure!(
-        actual.spread <= preview.crossing + 0.005 && actual.contracts == preview.contracts,
-        "Die Spreadkosten oder der Umfang haben sich geändert. Bitte erneut prüfen."
-    );
-    Ok(after)
-}
-fn admit_plan(r: &Report, plan: &Settings, strict: bool) -> Result<()> {
-    admit(r, plan)?;
-    if strict && let Some(warning) = r.checks.first() {
-        bail!("Filter nicht übernommen. Die Neubewertung meldet ein Risiko. {warning}");
-    }
-    Ok(())
-}
 // Entry constraints apply to a new model only. Marking a previously pinned
 // model is mandatory even when its liquidity deteriorates or its vega drifts.
 fn admit(r: &Report, plan: &Settings) -> Result<()> {
-    ensure!(
-        r.book.pct.is_finite() && r.book.pct.abs() <= plan.tolerance,
-        "Zielband ±{:.2} % verfehlt. Faktorrest {:+.3} %. Bitte Strategie anpassen.",
-        plan.tolerance,
-        r.book.pct
-    );
-    if let Some(reason) = quote_blocker(&r.book, plan) {
-        bail!("{reason}");
-    }
-    for row in &r.book.rows {
-        ensure!(
-            row.qty.abs() <= row.cap,
-            "{} überschreitet das Limit von {} Straddles. Bitte Modellgröße reduzieren.",
-            row.class,
-            row.cap
-        );
-    }
-    Ok(())
+    admission::admit(&r.book, plan)
 }
 fn selected(s: &Snapshot, r: &Report) -> Vec<Pair> {
     s.pairs

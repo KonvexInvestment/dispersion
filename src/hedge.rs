@@ -1,4 +1,7 @@
-//! Single-expiry integer straddles. Exposure is USD per SPX IV point.
+//! Single-expiry integer straddles. Exposure is USD per vol point.
+//!
+//! Sizing is vega-neutral on raw IB vegas: Σ stock vega = |index vega|.
+//! IV betas only feed the factor diagnostic; they never change quantities.
 use crate::{
     market::{Leg, MULT, Pair},
     selection::{Beta, Fit, Settings},
@@ -72,9 +75,13 @@ impl Row {
 #[derive(Clone, Debug, Serialize)]
 pub struct Book {
     pub rows: Vec<Row>,
+    /// Raw vega of the stock legs, USD per vol point.
     pub single: f64,
+    /// Raw vega of the index leg (negative for long dispersion).
     pub index: f64,
+    /// Raw vega residual single + index.
     pub residual: f64,
+    /// Raw vega residual in % of |index vega|.
     pub pct: f64,
     pub raw: f64,
     pub stress: f64,
@@ -83,6 +90,10 @@ pub struct Book {
     pub delta1: f64,
     pub premium: f64,
     pub crossing: f64,
+    /// Factor diagnostic: residual of beta-weighted vegas, USD per SPX vol point.
+    pub factor_residual: f64,
+    pub factor_pct: f64,
+    /// One standard error of the factor residual from the beta estimates.
     pub uncertainty: f64,
     pub distance: f64,
 }
@@ -94,9 +105,10 @@ impl Book {
         }
         rows[1..].sort_by(|a, b| b.weight.total_cmp(&a.weight));
         let sum = |f: fn(&Row) -> f64| rows.iter().map(f).sum::<f64>();
-        let index = rows[0].factor;
-        let single = rows[1..].iter().map(|x| x.factor).sum::<f64>();
+        let index = rows[0].raw;
+        let single = rows[1..].iter().map(|x| x.raw).sum::<f64>();
         let residual = single + index;
+        let factor_residual = sum(|r| r.factor);
         Self {
             single,
             index,
@@ -109,6 +121,8 @@ impl Book {
             delta1: sum(|r| r.delta1),
             premium: sum(|r| r.premium),
             crossing: sum(|r| r.crossing),
+            factor_residual,
+            factor_pct: factor_residual / rows[0].factor.abs() * 100.,
             uncertainty: sum(|r| r.raw.abs() * r.beta.se * 0.9),
             distance: 0.5 * sum(|r| (r.target - r.weight).abs()),
             rows,
@@ -193,7 +207,6 @@ fn allocate(ideal: &[f64], units: &[f64], caps: &[i32], goal: f64, tol: f64) -> 
 }
 struct Input {
     weight: f64,
-    beta: f64,
     vega: f64,
     cap: i32,
 }
@@ -203,34 +216,34 @@ fn quantities(input: &[Input], goal: f64, tolerance: f64) -> Result<Vec<i32>> {
         input.iter().all(|x| x.vega > 1e-6 && x.vega.is_finite()),
         "Einzel-Vega zu klein"
     );
-    let scale = goal / input.iter().map(|x| x.weight * x.beta).sum::<f64>();
+    let scale = goal / input.iter().map(|x| x.weight).sum::<f64>();
     let ideal: Vec<_> = input.iter().map(|x| x.weight * scale / x.vega).collect();
-    let units: Vec<_> = input.iter().map(|x| x.beta * x.vega).collect();
+    let units: Vec<_> = input.iter().map(|x| x.vega).collect();
     let caps: Vec<_> = input.iter().map(|x| x.cap).collect();
     ensure!(caps.iter().all(|c| *c > 0), "OI-Kapazität erschöpft");
     Ok(allocate(&ideal, &units, &caps, goal, tolerance * 0.01))
 }
 
+/// Long dispersion: short `lots` index straddles, long stock straddles with
+/// Σ raw vega = |index raw vega| within the tolerance band.
 pub fn size(fit: &Fit<'_>, s: &Settings) -> Result<Book> {
     let index = &fit.basket[0];
     let stocks = &fit.basket[1..];
-    let goal = index.unit() * s.lots as f64;
+    let goal = index.pair.vega() * s.lots as f64;
     let input: Vec<_> = stocks
         .iter()
         .zip(&fit.weights)
         .map(|(x, w)| Input {
             weight: *w,
-            beta: x.beta.level,
             vega: x.pair.vega(),
             cap: x.capacity(),
         })
         .collect();
     let q = quantities(&input, goal, s.tolerance)?;
-    let direction = if s.reverse { -1 } else { 1 };
     let mut rows = vec![Row::from_pair(
         index.pair,
         index.beta.clone(),
-        -direction * s.lots,
+        -s.lots,
         0.,
         0.,
         index.capacity(),
@@ -239,80 +252,13 @@ pub fn size(fit: &Fit<'_>, s: &Settings) -> Result<Book> {
         rows.push(Row::from_pair(
             x.pair,
             x.beta.clone(),
-            direction * q[i],
+            q[i],
             fit.weights[i],
             0.,
             input[i].cap,
         ));
     }
     Ok(Book::total(rows))
-}
-
-#[derive(Debug, Serialize)]
-pub struct Resize {
-    pub residual: f64,
-    pub pct: f64,
-    pub contracts: i64,
-    pub spread: f64,
-    pub outside: Vec<String>,
-    pub distance: f64,
-}
-impl Book {
-    /// Assess fixed-strike turnover only. The repriced exposures are immutable
-    /// diagnostics. They can never replace quotes or the held quantities.
-    pub fn resize(&self, exposures: &[(String, f64)], spot: f64, tolerance: f64) -> Option<Resize> {
-        if self.rows.len() != exposures.len()
-            || !self
-                .rows
-                .iter()
-                .zip(exposures)
-                .all(|(r, (s, _))| r.symbol == *s)
-        {
-            return None;
-        }
-        let index = exposures[0].1;
-        let input: Vec<_> = self.rows[1..]
-            .iter()
-            .zip(&exposures[1..])
-            .map(|(r, (_, v))| Input {
-                weight: r.target,
-                beta: r.beta.level,
-                vega: v / (r.qty as f64 * r.beta.level),
-                cap: r.cap,
-            })
-            .collect();
-        let q = quantities(&input, index.abs(), tolerance).ok()?;
-        let mut residual = index;
-        let mut contracts = 0;
-        let mut spread = 0.;
-        let raw = input
-            .iter()
-            .zip(&q)
-            .map(|(x, lots)| x.vega * (*lots as f64))
-            .sum::<f64>();
-        let mut distance = 0.;
-        for ((x, lots), r) in input.iter().zip(q).zip(&self.rows[1..]) {
-            let change = (r.qty.abs() - lots).abs();
-            contracts += 2 * i64::from(change);
-            spread += f64::from(change) * r.crossing / f64::from(r.qty.abs());
-            residual += f64::from(lots * r.qty.signum()) * x.vega * x.beta;
-            distance += (f64::from(lots) * x.vega / raw - x.weight).abs() * 0.5;
-        }
-        let outside = self
-            .rows
-            .iter()
-            .filter(|r| (r.strike / (r.spot * (1. + spot / 100.)) - 1.).abs() > 0.05)
-            .map(|r| r.class.clone())
-            .collect();
-        Some(Resize {
-            residual,
-            pct: residual / index.abs() * 100.,
-            contracts,
-            spread,
-            outside,
-            distance,
-        })
-    }
 }
 
 #[cfg(test)]

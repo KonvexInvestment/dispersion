@@ -120,7 +120,7 @@ impl Dashboard {
         }
         self.matrix(ui, s, r);
         ui.add_space(GAP);
-        self.methods(ui, s, r);
+        self.methods(ui, r);
         ui.add_space(GAP);
         self.stress(ui, r);
     }
@@ -213,7 +213,6 @@ impl Dashboard {
                     self.shock = Shock {
                         spot: risk.spots[j],
                         vol: *v,
-                        stress: false,
                     };
                     self.open(Dialog::Shock, s);
                 }
@@ -234,19 +233,7 @@ impl Dashboard {
             MUTED,
         );
     }
-    fn methods(&mut self, ui: &mut Ui, s: &State, r: &Report) {
-        if r.diag.comparison.is_none() {
-            let q = region(ui, 42.);
-            if button(
-                ui,
-                q.with_max_x(q.left() + 222.),
-                "Weitere Zeitfenster",
-                Icon::Layers,
-                Quiet,
-            ) {
-                self.open(Dialog::Walk, s);
-            }
-        }
+    fn methods(&mut self, ui: &mut Ui, r: &Report) {
         let Some(m) = &r.diag.comparison else {
             banner(
                 ui,
@@ -265,15 +252,6 @@ impl Dashboard {
             "Vega-Hedges im Vergleich",
             "Schätzung anhand der ersten 100 Tagesänderungen, danach 20 Tage Kontrollfenster. Vergleich der idealisierten kontinuierlichen Regeln mit heutiger Titelauswahl und gleichen Zielgewichten.",
         );
-        if button(
-            ui,
-            rect(q.right() - PAD - 183., q.top() + 12., 183., 32.),
-            "Weitere Zeitfenster",
-            Icon::Layers,
-            if s.progress.is_some() { Off } else { Quiet },
-        ) {
-            self.open(Dialog::Walk, s);
-        }
         right(
             p,
             q.right() - PAD - 205.,

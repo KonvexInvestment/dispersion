@@ -25,17 +25,11 @@ fn full_flip_and_a_single_lot_use_the_actual_number_of_option_contracts() {
     let base = analyze(&snap, &Settings::default(), None, None)
         .unwrap()
         .book;
-    let rev = analyze(
-        &snap,
-        &Settings {
-            reverse: true,
-            ..Default::default()
-        },
-        None,
-        None,
-    )
-    .unwrap()
-    .book;
+    // Turnover arithmetic only: the same contracts with every sign flipped.
+    let mut rev = base.clone();
+    for r in &mut rev.rows {
+        r.qty = -r.qty;
+    }
     let roll = between(&base, &rev).unwrap();
     assert_eq!(
         roll.contracts,
