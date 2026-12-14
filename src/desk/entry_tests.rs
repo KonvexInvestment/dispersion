@@ -5,10 +5,11 @@ fn new_models_must_pass_index_and_stock_limits() {
     let p = Settings::default();
     let ok = analyze(&snap, &p, None, None).unwrap();
     assert!(admit(&ok, &p).is_ok());
-    let faults: [fn(&mut Report); 7] = [
+    let faults: [fn(&mut Report); 8] = [
         |v| v.book.pct = 2.01,
         |v| v.book.pct = f64::NAN,
-        |v| v.book.rows[0].oi = 400,
+        |v| v.book.rows[0].oi = 99,
+        |v| v.book.rows[1].oi = 499,
         |v| v.book.rows[0].cap = 1,
         |v| v.book.rows[1].spread = 0.25,
         |v| v.book.rows[0].call.delta = v.book.rows[0].put.delta.abs() + 0.11,

@@ -1,8 +1,9 @@
 use crate::{
-    hedge::{Book, Row, size},
+    correlation::{self, CostLine, Correlation, Costs, Position, Signal},
+    hedge::{Book, Hedge, Row, hedge, size},
     market::{Pair, Snapshot},
     risk::{Diagnostics, Risk, diagnostics, scenarios},
-    selection::{Candidate, Fit, Settings, select},
+    selection::{Candidate, Fit, Settings, select, select_fixed},
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, TimeZone, Utc};
@@ -20,6 +21,13 @@ pub struct Report {
     pub latest: i64,
     pub history_end: chrono::NaiveDate,
     pub candidates: Vec<Candidate>,
+    /// Implied and realized correlation of the top 50 (schema-2 scans only).
+    pub correlation: Option<Correlation>,
+    pub signal: Option<Signal>,
+    /// Why there is no signal at all (scan without raw data).
+    pub signal_missing: Option<String>,
+    pub costs: Costs,
+    pub hedge: Hedge,
 }
 
 pub fn time_left(expiry: chrono::NaiveDate, now: i64) -> Result<f64> {
@@ -120,7 +128,14 @@ fn evaluate(
     pinned: Option<&[Holding]>,
     frozen_at: Option<i64>,
 ) -> Result<Report> {
-    let mut fit = select(snap, s)?;
+    let mut fit = match pinned {
+        Some(h) => select_fixed(
+            snap,
+            s,
+            &h.iter().map(|x| (x.call, x.put)).collect::<Vec<_>>(),
+        )?,
+        None => select(snap, s)?,
+    };
     if let Some(new) = updates {
         ensure!(new.len() == fit.basket.len(), "Update unvollständig");
         for stock in &mut fit.basket {
@@ -191,10 +206,10 @@ fn evaluate(
     let days = time_left(snap.expiry, asof)?;
     let risk = scenarios(&book, days, d.implied);
     let mut checks = vec![];
+    let mut notes = vec![];
     if let Some(e) = adjustment_error {
         checks.push(e);
     }
-    let mut notes = vec![];
     let hist = fit.basket[0].pair.history.last().unwrap().date;
     if (date - hist).num_days() > 5 || hist > date {
         checks.push("Tagesdaten nicht aktuell".into())
@@ -209,7 +224,7 @@ fn evaluate(
         checks.push("Korrelationsproxy außerhalb der Gleichkorrelationsgrenzen".into())
     }
     if d.tracking < 0.80 || d.error > 0.15 {
-        checks.push("Schwache Indexabbildung im 20-Tage-Fenster".into())
+        notes.push("Schwache Kursabbildung des Korbs im 20-Tage-Fenster (Diagnose)".into())
     }
     if !(14.0..=50.).contains(&days) {
         checks.push("Verfall zu weit vom 30-Tage-IV-Modell entfernt".into())
@@ -254,6 +269,76 @@ fn evaluate(
     if book.rows.iter().any(|r| r.beta.se > 0.5 * r.beta.level) {
         notes.push("Mindestens ein IV-Beta ist schwach bestimmt".into())
     }
+    let capture = snap.capture.as_deref();
+    let costs = correlation::costs(
+        &book
+            .rows
+            .iter()
+            .map(|r| CostLine {
+                symbol: r.symbol.clone(),
+                qty: r.qty as f64,
+                spread: (r.call.ask - r.call.bid) + (r.put.ask - r.put.bid),
+                gamma: r.call.gamma + r.put.gamma,
+                spot: r.spot,
+                sigma: r.iv,
+            })
+            .collect::<Vec<_>>(),
+        correlation::trading_days(date, snap.expiry),
+    );
+    let hedge = hedge(&book, capture, s.index_hedge);
+    let corr = capture.and_then(|c| Correlation::compute(c, snap.expiry));
+    let mut signal_missing = None;
+    let signal = match (capture, &corr) {
+        (Some(c), Some(k)) => {
+            let mut blockers = vec![];
+            match c.weights_as_of {
+                None => blockers.push("Indexgewichte fehlen in der Aufnahme".to_string()),
+                Some(w) if (date - w).num_days() > crate::inputs::MAX_WEIGHT_AGE_DAYS => {
+                    blockers.push(format!(
+                        "Indexgewichte vom {} älter als {} Tage",
+                        w.format("%d.%m.%Y"),
+                        crate::inputs::MAX_WEIGHT_AGE_DAYS
+                    ))
+                }
+                _ => {}
+            }
+            if c.earnings_checksum.is_none() {
+                blockers.push("Keine Quartalsdatei beim Scan".into());
+            }
+            if snap.frozen {
+                blockers.push("Markt geschlossen: Kurse vom Handelsschluss (Frozen)".into());
+            }
+            if let Some(last) = k.last_close
+                && correlation::trading_days(last, date) > 1
+            {
+                blockers.push(format!(
+                    "Letzter Schlusskurs {} nicht aktuell",
+                    last.format("%d.%m.%Y")
+                ));
+            }
+            let basket: Vec<Position> = book.rows[1..]
+                .iter()
+                .map(|r| Position {
+                    symbol: r.symbol.clone(),
+                    vega: r.raw,
+                    sigma: k.member(&r.symbol).map_or(r.iv, |m| m.sigma),
+                })
+                .collect();
+            Some(correlation::signal(
+                k,
+                book.rows[0].raw,
+                &basket,
+                costs.total(),
+                blockers,
+            ))
+        }
+        _ => {
+            signal_missing = Some(
+                "Aufnahme ohne Rohdaten (Version 0.3 oder unvollständig). Bitte neu scannen.".into(),
+            );
+            None
+        }
+    };
     Ok(Report {
         book,
         diag: d,
@@ -264,5 +349,10 @@ fn evaluate(
         latest,
         history_end: hist,
         candidates: fit.candidates,
+        correlation: corr,
+        signal,
+        signal_missing,
+        costs,
+        hedge,
     })
 }

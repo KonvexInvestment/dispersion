@@ -7,7 +7,7 @@ use crate::{
     selection::{Beta, Fit, Settings},
 };
 use anyhow::{Result, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Row {
@@ -205,6 +205,103 @@ fn allocate(ideal: &[f64], units: &[f64], caps: &[i32], goal: f64, tol: f64) -> 
     }
     q
 }
+/// Result of the exact search when the local search misses the band.
+#[derive(Debug, PartialEq)]
+pub enum Exact {
+    Found(Vec<i32>),
+    /// Every combination was examined: no quantities reach the band.
+    Infeasible,
+    /// The node limit was reached before the search finished.
+    Exhausted,
+}
+
+/// Depth-first branch and bound over 1..=cap per name: among quantities
+/// whose exposure lies within goal·(1 ± tol), minimize the squared
+/// distance to the ideal vega shares. Exposure bounds of the remaining names
+/// prune infeasible branches; the partial distance prunes worse ones.
+pub fn exact(ideal: &[f64], units: &[f64], caps: &[i32], goal: f64, tol: f64, limit: u64) -> Exact {
+    let n = ideal.len();
+    let (lo, hi) = (goal * (1. - tol), goal * (1. + tol));
+    // Remaining exposure range from name i on.
+    let mut min_rest = vec![0.; n + 1];
+    let mut max_rest = vec![0.; n + 1];
+    for i in (0..n).rev() {
+        min_rest[i] = min_rest[i + 1] + units[i];
+        max_rest[i] = max_rest[i + 1] + caps[i] as f64 * units[i];
+    }
+    struct Search<'a> {
+        ideal: &'a [f64],
+        units: &'a [f64],
+        caps: &'a [i32],
+        goal: f64,
+        lo: f64,
+        hi: f64,
+        min_rest: Vec<f64>,
+        max_rest: Vec<f64>,
+        q: Vec<i32>,
+        best: Option<(f64, Vec<i32>)>,
+        nodes: u64,
+        limit: u64,
+    }
+    impl Search<'_> {
+        fn walk(&mut self, i: usize, exposure: f64, dist: f64) -> bool {
+            self.nodes += 1;
+            if self.nodes > self.limit {
+                return false;
+            }
+            if self.best.as_ref().is_some_and(|(d, _)| dist >= *d) {
+                return true;
+            }
+            if i == self.q.len() {
+                if (self.lo..=self.hi).contains(&exposure) {
+                    self.best = Some((dist, self.q.clone()));
+                }
+                return true;
+            }
+            if exposure + self.min_rest[i] > self.hi + 1e-9
+                || exposure + self.max_rest[i] < self.lo - 1e-9
+            {
+                return true;
+            }
+            // Values nearest to the ideal first.
+            let mut values: Vec<i32> = (1..=self.caps[i]).collect();
+            let ideal = self.ideal[i];
+            values.sort_by(|a, b| (*a as f64 - ideal).abs().total_cmp(&(*b as f64 - ideal).abs()));
+            for v in values {
+                let d = ((v as f64 - ideal) * self.units[i] / self.goal).powi(2);
+                self.q[i] = v;
+                if !self.walk(i + 1, exposure + v as f64 * self.units[i], dist + d) {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+    let mut s = Search {
+        ideal,
+        units,
+        caps,
+        goal,
+        lo,
+        hi,
+        min_rest,
+        max_rest,
+        q: vec![1; n],
+        best: None,
+        nodes: 0,
+        limit,
+    };
+    let complete = s.walk(0, 0., 0.);
+    match (s.best, complete) {
+        (Some((_, q)), _) => Exact::Found(q),
+        (None, true) => Exact::Infeasible,
+        (None, false) => Exact::Exhausted,
+    }
+}
+
+/// Node limit of the exact search.
+pub const NODES: u64 = 2_000_000;
+
 struct Input {
     weight: f64,
     vega: f64,
@@ -221,7 +318,21 @@ fn quantities(input: &[Input], goal: f64, tolerance: f64) -> Result<Vec<i32>> {
     let units: Vec<_> = input.iter().map(|x| x.vega).collect();
     let caps: Vec<_> = input.iter().map(|x| x.cap).collect();
     ensure!(caps.iter().all(|c| *c > 0), "OI-Kapazität erschöpft");
-    Ok(allocate(&ideal, &units, &caps, goal, tolerance * 0.01))
+    let tol = tolerance * 0.01;
+    let q = allocate(&ideal, &units, &caps, goal, tol);
+    let exposure: f64 = q.iter().zip(&units).map(|(a, b)| *a as f64 * b).sum();
+    if ((exposure / goal) - 1.).abs() <= tol {
+        return Ok(q);
+    }
+    match exact(&ideal, &units, &caps, goal, tol, NODES) {
+        Exact::Found(q) => Ok(q),
+        Exact::Infeasible => anyhow::bail!(
+            "Vega-Band ±{tolerance} % mit ganzen Kontrakten nicht erreichbar (vollständig geprüft)"
+        ),
+        Exact::Exhausted => anyhow::bail!(
+            "Vega-Band ±{tolerance} %: Suche nach {NODES} Knoten ohne Lösung abgebrochen"
+        ),
+    }
 }
 
 /// Long dispersion: short `lots` index straddles, long stock straddles with
@@ -279,6 +390,58 @@ mod tests {
         // 17 and 10 would give exact zero but imply a 50/50 raw-vega mix.
     }
     #[test]
+    fn review_counterexample_reaches_the_band() {
+        // Goal 1.500 $, weights 19 %, 3 × 13 %, 6 × 7 %, units 8 × 100 $ and
+        // 2 × 80 $, cap 10 per name.
+        let mut w = vec![0.19, 0.13, 0.13, 0.13];
+        w.extend([0.07; 6]);
+        let mut units = vec![100.; 8];
+        units.extend([80.; 2]);
+        let input: Vec<_> = w
+            .iter()
+            .zip(&units)
+            .map(|(w, v)| Input {
+                weight: *w,
+                vega: *v,
+                cap: 10,
+            })
+            .collect();
+        let q = quantities(&input, 1500., 2.).unwrap();
+        let exposure: f64 = q.iter().zip(&units).map(|(a, b)| *a as f64 * b).sum();
+        assert!((exposure / 1500. - 1.).abs() <= 0.02, "{q:?} {exposure}");
+        assert!(q.iter().all(|x| (1..=10).contains(x)));
+    }
+    #[test]
+    fn exact_search_matches_enumeration_on_small_cases() {
+        // Every combination of three names with caps 4: the search finds a
+        // solution exactly when enumeration does, and proves infeasibility.
+        let units = [37., 53., 71.];
+        let caps = [4, 4, 4];
+        for goal in (100..=700).step_by(7).map(f64::from) {
+            let ideal = [goal / 3. / 37., goal / 3. / 53., goal / 3. / 71.];
+            let mut any = false;
+            for a in 1..=4 {
+                for b in 1..=4 {
+                    for c in 1..=4 {
+                        let e = a as f64 * 37. + b as f64 * 53. + c as f64 * 71.;
+                        any |= (e / goal - 1.).abs() <= 0.01;
+                    }
+                }
+            }
+            match exact(&ideal, &units, &caps, goal, 0.01, NODES) {
+                Exact::Found(q) => {
+                    assert!(any);
+                    let e: f64 = q.iter().zip(&units).map(|(a, b)| *a as f64 * b).sum();
+                    assert!((e / goal - 1.).abs() <= 0.01 + 1e-12);
+                }
+                Exact::Infeasible => assert!(!any, "{goal}"),
+                Exact::Exhausted => panic!("limit"),
+            }
+        }
+        assert_eq!(exact(&[1.], &[100.], &[3], 1000., 0.02, NODES), Exact::Infeasible);
+        assert_eq!(exact(&[5.; 12], &[10.; 12], &[9; 12], 600.5, 0.0, 50), Exact::Exhausted);
+    }
+    #[test]
     fn capacity_and_positive_lots_are_hard_constraints() {
         for n in [10, 15] {
             for target in [0.1, 100., 1000., 1000000.] {
@@ -287,5 +450,91 @@ mod tests {
                 assert!(q.iter().zip(&caps).all(|(&x, &cap)| x >= 1 && x <= cap));
             }
         }
+    }
+}
+
+/// Index hedge instrument.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum IndexHedge {
+    /// Micro E-mini S&P 500, 5 index units per contract.
+    #[default]
+    Mes,
+    /// SPDR S&P 500 ETF, scaled by the SPX/SPY price ratio.
+    Spy,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct HedgeLine {
+    pub symbol: String,
+    /// Instrument traded for the hedge (stock symbol, MES local symbol or SPY).
+    pub instrument: String,
+    /// Option delta of the position in units of the underlying (shares or
+    /// index units).
+    pub delta: f64,
+    /// Hedge quantity in shares or contracts, signed.
+    pub units: i64,
+    /// Remaining delta after the hedge, USD per 1 % move of the underlying.
+    pub residual: f64,
+    pub spot: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Hedge {
+    pub lines: Vec<HedgeLine>,
+    /// Option delta before the hedge, USD per 1 % parallel move.
+    pub before: f64,
+    /// Sum of the residuals, USD per 1 % parallel move.
+    pub after: f64,
+    pub note: Option<String>,
+}
+
+/// Delta hedge per underlying: stocks in shares, the index in MES contracts
+/// or SPY shares. Prices of MES and SPY come from the scan.
+pub fn hedge(book: &Book, capture: Option<&crate::capture::Capture>, index: IndexHedge) -> Hedge {
+    let mut lines = vec![];
+    let mut note = None;
+    for r in &book.rows {
+        let delta = r.qty as f64 * MULT * (r.call.delta + r.put.delta);
+        let spot = r.spot;
+        let (instrument, units, hedged) = if r.symbol != "SPX" {
+            let n = -delta.round() as i64;
+            (r.symbol.clone(), n, n as f64)
+        } else {
+            match (index, capture) {
+                (IndexHedge::Mes, Some(c)) if c.mes.is_some() => {
+                    let m = c.mes.as_ref().unwrap();
+                    let n = -(delta / m.multiplier).round() as i64;
+                    (format!("MES {}", m.local), n, n as f64 * m.multiplier)
+                }
+                (IndexHedge::Spy, Some(c)) if c.spy.is_some() => {
+                    let q = c.spy.as_ref().unwrap();
+                    let ratio = spot / q.mid();
+                    let n = -(delta * ratio).round() as i64;
+                    note = Some(format!(
+                        "SPY-Hedge mit Kursverhältnis {ratio:.3}; Basis zwischen SPY und SPX bleibt offen"
+                    ));
+                    ("SPY".into(), n, n as f64 / ratio)
+                }
+                _ => {
+                    note = Some("Kein Kurs für das Index-Hedgeinstrument im Scan".into());
+                    ("—".into(), 0, 0.)
+                }
+            }
+        };
+        lines.push(HedgeLine {
+            symbol: r.symbol.clone(),
+            instrument,
+            delta,
+            units,
+            residual: (delta + hedged) * spot * 0.01,
+            spot,
+        });
+    }
+    Hedge {
+        before: lines.iter().map(|l| l.delta * l.spot * 0.01).sum(),
+        after: lines.iter().map(|l| l.residual).sum(),
+        lines,
+        note,
     }
 }

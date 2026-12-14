@@ -96,12 +96,15 @@ fn missing_dates_and_illiquid_options_do_not_enter_a_basket() {
         ..Default::default()
     };
     let model = select(&x, &s).unwrap();
-    assert!(model.candidates[..4].iter().all(|c| c.reason.is_some()));
+    // A missing IV day only costs the factor diagnostic its beta.
+    assert!(model.candidates[0].reason.is_none());
+    assert!(model.basket.iter().any(|m| m.pair.symbol == x.pairs[1].symbol));
+    assert!(model.candidates[1..4].iter().all(|c| c.reason.is_some()));
     assert!(
         model
             .basket
             .iter()
-            .all(|m| !x.pairs[1..=4].iter().any(|e| m.pair.symbol == e.symbol))
+            .all(|m| !x.pairs[2..=4].iter().any(|e| m.pair.symbol == e.symbol))
     );
     x.pairs.truncate(12);
     assert!(select(&x, &s).is_err());
@@ -116,10 +119,10 @@ fn no_capacity_means_no_neutrality() {
         lots: 50,
         ..Default::default()
     };
-    let r = analyze(&x, &s, None, None).unwrap();
-    assert!(r.book.pct.abs() > s.tolerance);
-    assert!(r.book.rows.iter().all(|p| p.qty.abs() <= p.cap));
-    assert!(r.checks.iter().any(|e| e.contains("Kapazität")));
+    // Capacity caps are hard: the exact search proves the band unreachable
+    // and no new model is offered.
+    let e = analyze(&x, &s, None, None).unwrap_err().to_string();
+    assert!(e.contains("nicht erreichbar"), "{e}");
 }
 #[test]
 fn drift_keeps_original_lots_even_in_a_large_move() {
@@ -285,13 +288,13 @@ fn iv_comparison_calibrates_before_the_twenty_day_window() {
 #[test]
 fn illiquid_index_is_never_reported_as_clear_even_when_vega_is_flat() {
     let mut x = fixture();
-    x.pairs[0].call.oi = 356;
+    x.pairs[0].call.oi = 99;
     let r = analyze(&x, &Settings::default(), None, None).unwrap();
     assert!(r.book.pct.abs() < 1.0);
     assert!(
         r.checks
             .iter()
-            .any(|e| e.contains("SPXW") && e.contains("356") && e.contains("500"))
+            .any(|e| e.contains("SPXW") && e.contains("99") && e.contains("100"))
     );
 }
 
@@ -346,23 +349,23 @@ fn ticks_and_history_survive_the_exact_float_roundtrip() {
 }
 
 #[test]
-fn identical_tracking_prefers_the_more_liquid_straddles_on_both_sides() {
+fn basket_takes_the_first_eligible_names_in_weight_order() {
+    // Pairs are stored in index-weight order. The basket is the first ten
+    // names that pass every filter; liquidity no longer buys a place.
     let mut snap = fixture();
-    let series = snap.pairs[1].history.clone();
-    for (i, p) in snap.pairs.iter_mut().skip(1).enumerate() {
-        p.history = series.clone();
-        p.call.oi = 80_000;
-        p.put.oi = if i < 10 { 500 } else { 20_000 };
+    for p in &mut snap.pairs[1..4] {
+        p.put.oi = 499;
     }
     let fit = select(&snap, &Settings::default()).unwrap();
-    // Even the weak series pass the hard minimum. With the same risk series,
-    // a large call leg alone must not outrank a balanced liquid pair.
-    assert!(fit.candidates.iter().all(|c| c.reason.is_none()));
-    assert!(fit.basket[1..].iter().all(|x| x.pair.put.oi == 20_000));
+    let names: Vec<_> = fit.basket[1..].iter().map(|x| x.pair.symbol.clone()).collect();
+    let expected: Vec<_> = snap.pairs[4..14].iter().map(|p| p.symbol.clone()).collect();
+    assert_eq!(names, expected);
+    assert!(fit.candidates[..3].iter().all(|c| c.reason.as_deref() == Some("OI 499 unter 500")));
+    // No sector cap: a single sector is accepted.
     for p in &mut snap.pairs[1..] {
         p.sector = "one".into();
     }
-    assert!(select(&snap, &Settings::default()).is_err());
+    assert!(select(&snap, &Settings::default()).is_ok());
 }
 
 #[test]

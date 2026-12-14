@@ -22,6 +22,8 @@ pub struct Settings {
     /// Start band for the raw vega residual, % of |index vega|.
     pub tolerance: f64,
     pub excluded: Vec<String>,
+    /// Instrument for the index delta hedge.
+    pub index_hedge: crate::hedge::IndexHedge,
     /// Read from settings of version 0.3 only. `true` meant short dispersion,
     /// which this tool no longer models; such settings are refused.
     #[serde(rename = "reverse", skip_serializing)]
@@ -33,10 +35,11 @@ impl Default for Settings {
             count: 10,
             lots: 2,
             min_oi: 500,
-            index_oi: None,
+            index_oi: Some(100),
             max_spread: 12.,
             tolerance: 2.,
             excluded: vec![],
+            index_hedge: crate::hedge::IndexHedge::Mes,
             legacy_short: false,
         }
     }
@@ -133,9 +136,13 @@ impl Beta {
 pub struct Candidate {
     pub symbol: String,
     pub sector: String,
+    /// Weight in % of the fund (0 without imported weights).
+    pub weight: f64,
     pub oi: u32,
     pub spread: f64,
     pub strike: f64,
+    /// Straddle delta per share (call + put), IB model.
+    pub delta: f64,
     pub beta: Option<Beta>,
     pub tracking: Option<f64>,
     pub reason: Option<String>,
@@ -187,11 +194,30 @@ fn liquid(p: &Pair, s: &Settings) -> Option<String> {
     if s.excluded.iter().any(|e| e == &p.symbol) {
         return Some("Manuell ausgeschlossen".into());
     }
-    if p.oi() < s.min_oi {
-        return Some("OI unter Grenze".into());
+    if p.oi() < s.required_oi(&p.symbol) {
+        return Some(format!("OI {} unter {}", p.oi(), s.required_oi(&p.symbol)));
     }
     if p.spread() * 100. > s.max_spread {
-        return Some("Spread zu breit".into());
+        return Some(format!("Spread {:.1} % zu breit", p.spread() * 100.));
+    }
+    let delta = p.call.delta + p.put.delta;
+    if delta.abs() > crate::admission::MAX_STRADDLE_DELTA {
+        return Some(format!("Straddle-Delta {delta:+.3} außerhalb ±0,10"));
+    }
+    None
+}
+
+/// Why a name cannot enter the basket before liquidity is looked at:
+/// earnings up to the expiry or no place in the correlation set.
+fn eligibility(snap: &Snapshot, symbol: &str, set: Option<&BTreeSet<String>>) -> Option<String> {
+    let capture = snap.capture.as_ref()?;
+    if let Some(why) = capture.blocked.get(symbol) {
+        return Some(why.clone());
+    }
+    if let Some(set) = set
+        && !set.contains(symbol)
+    {
+        return Some("Nicht in der Korrelationsmenge (0,5-Delta-IV oder Kurse fehlen)".into());
     }
     None
 }
@@ -202,12 +228,29 @@ pub fn select<'a>(snap: &'a Snapshot, s: &Settings) -> Result<Fit<'a>> {
     let idx = &snap.pairs[0];
     ensure!(idx.history.len() > WINDOW, "SPX-Historie < 121 Tage");
     let dates = &idx.history[idx.history.len() - WINDOW - 1..];
-    select_dates(snap, s, dates)
+    select_dates(snap, s, dates, None)
+}
+
+/// The basket of a fixed model: exactly the saved contract pairs (call and
+/// put conId, index first), valued regardless of today's filters. The
+/// candidate list still shows today's reasons.
+pub fn select_fixed<'a>(snap: &'a Snapshot, s: &Settings, ids: &[(i32, i32)]) -> Result<Fit<'a>> {
+    s.validate()?;
+    snap.validate()?;
+    let idx = &snap.pairs[0];
+    ensure!(idx.history.len() > WINDOW, "SPX-Historie < 121 Tage");
+    let dates = &idx.history[idx.history.len() - WINDOW - 1..];
+    select_dates(snap, s, dates, Some(ids))
 }
 
 /// Refit using exactly the supplied training dates. No subsequent return
 /// or IV observation enters eligibility, the exchange search or the weights.
-pub(crate) fn select_dates<'a>(snap: &'a Snapshot, s: &Settings, dates: &[Day]) -> Result<Fit<'a>> {
+pub(crate) fn select_dates<'a>(
+    snap: &'a Snapshot,
+    s: &Settings,
+    dates: &[Day],
+    fixed: Option<&[(i32, i32)]>,
+) -> Result<Fit<'a>> {
     ensure!(dates.len() > TRAIN, "Zu wenige Trainingstage");
     let idx = &snap.pairs[0];
     let (rx, x) = changes(&dates.iter().collect::<Vec<_>>());
@@ -224,167 +267,98 @@ pub(crate) fn select_dates<'a>(snap: &'a Snapshot, s: &Settings, dates: &[Day]) 
         iv_diff: x.clone(),
     }];
     let mut candidates = vec![];
+    let set: Option<BTreeSet<String>> = snap.capture.as_ref().and_then(|c| {
+        crate::correlation::Correlation::compute(c, snap.expiry)
+            .map(|r| r.members.iter().map(|m| m.symbol.clone()).collect())
+    });
+    let weight = |symbol: &str| {
+        snap.capture
+            .as_ref()
+            .and_then(|c| c.chain(symbol))
+            .map_or(0., |c| c.weight)
+    };
+    let mut chosen = vec![];
     for p in &snap.pairs[1..] {
         let mut c = Candidate {
             symbol: p.symbol.clone(),
             sector: p.sector.clone(),
+            weight: weight(&p.symbol),
             oi: p.oi(),
             spread: p.spread(),
             strike: p.strike,
+            delta: p.call.delta + p.put.delta,
             beta: None,
             tracking: None,
-            reason: liquid(p, s),
+            reason: eligibility(snap, &p.symbol, set.as_ref()).or_else(|| liquid(p, s)),
             strikes: p.strikes_checked,
         };
-        if let Some(bars) = align(p, dates) {
-            let (r, y) = changes(&bars);
-            c.tracking = corr(&rx[..TRAIN], &r[..TRAIN]);
-            c.beta = Beta::estimate(&x, &y, &rx, &r);
-            if let Some(beta) = &c.beta
-                && (0.15..=3.0).contains(&beta.level)
-                && beta.fit >= 0.15
-                && c.tracking.is_some()
-                && r.iter().all(|v| v.abs() < 0.5)
-            {
-                if c.reason.is_none() {
-                    stocks.push(Stock {
-                        pair: p,
-                        beta: beta.clone(),
-                        ret: r,
-                        iv_diff: y,
-                    });
-                }
-            } else if c.reason.is_none() {
-                c.reason = Some("IV-Beta oder Kursreihe instabil".into());
+        // IV betas feed the factor diagnostic only; a missing beta blocks nothing.
+        let (beta, r, y) = match align(p, dates) {
+            Some(bars) => {
+                let (r, y) = changes(&bars);
+                c.tracking = corr(&rx[..TRAIN], &r[..TRAIN]);
+                c.beta = Beta::estimate(&x, &y, &rx, &r);
+                (c.beta.clone(), r, y)
             }
-        } else {
-            c.reason = Some("Nicht datumsgleich".into());
+            None => (None, vec![], vec![]),
+        };
+        let take = match fixed {
+            Some(ids) => ids.contains(&(p.call.id, p.put.id)),
+            None => c.reason.is_none() && chosen.len() < s.count,
+        };
+        if take {
+            chosen.push(c.weight);
+            stocks.push(Stock {
+                pair: p,
+                beta: beta.unwrap_or(Beta {
+                    level: 1.,
+                    stress: 1.,
+                    spot: 1.,
+                    fit: 0.,
+                    se: 0.,
+                }),
+                ret: r,
+                iv_diff: y,
+            });
         }
         candidates.push(c);
     }
-    ensure!(
-        stocks.len() > s.count,
-        "Nur {} von {} benötigten Titeln erfüllen die Filter",
-        stocks.len() - 1,
-        s.count
-    );
-    let matrix = objective(&stocks);
-    let (selected, weights) = choose(&stocks, &matrix, s.count)?;
-    let mut basket = vec![stocks[0].clone()];
-    basket.extend(selected.iter().map(|&i| stocks[i].clone()));
+    if let Some(ids) = fixed {
+        ensure!(
+            ids.len() == stocks.len()
+                && ids.contains(&(snap.pairs[0].call.id, snap.pairs[0].put.id)),
+            "Festgelegte Kontrakte fehlen in der Aufnahme"
+        );
+        // Keep the saved order of the holdings.
+        let order = |st: &Stock<'_>| {
+            ids.iter()
+                .position(|(a, b)| *a == st.pair.call.id && *b == st.pair.put.id)
+        };
+        let mut paired: Vec<(Stock<'a>, f64)> =
+            stocks.drain(1..).zip(chosen.iter().copied()).collect();
+        paired.sort_by_key(|(st, _)| order(st));
+        chosen = paired.iter().map(|(_, w)| *w).collect();
+        stocks.extend(paired.into_iter().map(|(st, _)| st));
+    } else {
+        ensure!(
+            chosen.len() == s.count,
+            "Nur {} von {} benötigten Titeln erfüllen die Filter",
+            chosen.len(),
+            s.count
+        );
+    }
+    // Target vega shares: index weights renormalized on the basket; equal
+    // shares for snapshots without imported weights.
+    let total: f64 = chosen.iter().sum();
+    let weights = if total > 0. {
+        chosen.iter().map(|w| w / total).collect()
+    } else {
+        vec![1. / chosen.len() as f64; chosen.len()]
+    };
     Ok(Fit {
-        basket,
+        basket: stocks,
         weights,
         candidates,
     })
 }
 
-// Daily mean squared tracking error, regularised to avoid concentration.
-// Entries are in squared basis points. A small linear penalty breaks ties in
-// favour of deeper OI and tighter markets without substituting them for fit.
-fn objective(stocks: &[Stock<'_>]) -> Vec<Vec<f64>> {
-    let idx = &stocks[0].ret;
-    let penalty = |i: usize| {
-        let p = stocks[i].pair;
-        100. * p.spread() + 50. * (1000. / p.oi() as f64).sqrt()
-    };
-    (0..stocks.len())
-        .map(|i| {
-            (0..stocks.len())
-                .map(|j| {
-                    let v = (0..TRAIN)
-                        .map(|t| (stocks[i].ret[t] - idx[t]) * (stocks[j].ret[t] - idx[t]))
-                        .sum::<f64>()
-                        * 1e8
-                        / TRAIN as f64;
-                    v + if i == j { 160. } else { 0. } + (penalty(i) + penalty(j)) * 0.5
-                })
-                .collect()
-        })
-        .collect()
-}
-fn solve(ids: &[usize], m: &[Vec<f64>]) -> (f64, Vec<f64>) {
-    let n = ids.len();
-    let min = 0.4 / n.max(10) as f64;
-    let max = 0.22f64.max(1. / n as f64);
-    let mut w = vec![1. / n as f64; n];
-    let mut g: Vec<f64> = ids
-        .iter()
-        .map(|&i| ids.iter().map(|&j| m[i][j]).sum::<f64>() / n as f64)
-        .collect();
-    for _ in 0..120 {
-        let add = (0..n)
-            .filter(|&j| w[j] < max - 1e-9)
-            .min_by(|&j, &k| g[j].total_cmp(&g[k]));
-        let sub = (0..n)
-            .filter(|&j| w[j] > min + 1e-9)
-            .max_by(|&j, &k| g[j].total_cmp(&g[k]));
-        let (Some(a), Some(b)) = (add, sub) else {
-            break;
-        };
-        if g[b] - g[a] < 0.001 {
-            break;
-        }
-        let (i, j) = (ids[a], ids[b]);
-        let dx = ((g[b] - g[a]) / (m[i][i] + m[j][j] - 2. * m[i][j]))
-            .min(max - w[a])
-            .min(w[b] - min);
-        w[a] += dx;
-        w[b] -= dx;
-        for (t, &k) in ids.iter().enumerate() {
-            g[t] += dx * (m[i][k] - m[j][k]);
-        }
-    }
-    (g.iter().zip(&w).map(|(x, y)| x * y).sum(), w)
-}
-fn choose(stocks: &[Stock<'_>], m: &[Vec<f64>], count: usize) -> Result<(Vec<usize>, Vec<f64>)> {
-    let mut ids = Vec::new();
-    let sectors = |v: &[usize], i: usize| {
-        v.iter()
-            .filter(|&&j| stocks[j].pair.sector == stocks[i].pair.sector)
-            .count()
-    };
-    let cap = count * 2 / 5;
-    for _ in 0..count {
-        let pick = (1..stocks.len())
-            .filter(|i| !ids.contains(i) && sectors(&ids, *i) < cap)
-            .map(|i| {
-                let mut v = ids.clone();
-                v.push(i);
-                (i, solve(&v, m).0)
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        ids.push(
-            pick.ok_or_else(|| anyhow::anyhow!("Zu wenige Sektoren für das 40-%-Titellimit"))?
-                .0,
-        );
-    }
-    // Improve the greedy result through cardinality-preserving exchanges.
-    for _ in 0..8 {
-        let mut best = solve(&ids, m).0;
-        let mut next = None;
-        let set: BTreeSet<_> = ids.iter().copied().collect();
-        for p in 0..count {
-            let prev = ids[p];
-            for i in 1..stocks.len() {
-                if set.contains(&i) {
-                    continue;
-                }
-                ids[p] = i;
-                if sectors(&ids, i) > cap {
-                    continue;
-                }
-                let cost = solve(&ids, m).0;
-                if cost + 0.001 < best {
-                    best = cost;
-                    next = Some((p, i));
-                }
-            }
-            ids[p] = prev;
-        }
-        let Some((pos, i)) = next else { break };
-        ids[pos] = i;
-    }
-    let (_, w) = solve(&ids, m);
-    Ok((ids, w))
-}
