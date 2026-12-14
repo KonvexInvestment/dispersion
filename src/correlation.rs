@@ -297,6 +297,20 @@ fn de(x: f64, places: usize) -> String {
     format!("{x:.places$}").replace('.', ",")
 }
 
+/// Signed whole dollars with German thousands separators and a true minus.
+fn dollars(x: f64) -> String {
+    let n = x.round() as i64;
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    format!("{}{out} $", if n < 0 { "−" } else { "+" })
+}
+
 /// One basket position for the break-even: signed vega in $ per vol point,
 /// and the 0.5-delta IV of the name.
 #[derive(Clone, Debug, Serialize)]
@@ -454,7 +468,8 @@ pub fn signal(
                 de(100. * f, 1)
             ));
             reasons.push(format!(
-                "Erwarteter Ertrag bei ρ_f und realisierter Vola 0,9·σ: {pnl:+.0} $"
+                "Erwarteter Ertrag bei ρ_f und realisierter Vola 0,9·σ: {}",
+                dollars(pnl)
             ));
             State::Entry
         } else if gap >= -EPS {
@@ -467,7 +482,8 @@ pub fn signal(
             }
             if pnl < 0. {
                 reasons.push(format!(
-                    "Erwarteter Ertrag bei ρ_f und 0,9·σ negativ: {pnl:+.0} $"
+                    "Erwarteter Ertrag bei ρ_f und 0,9·σ negativ: {}",
+                    dollars(pnl)
                 ));
             }
             State::Borderline
@@ -643,6 +659,14 @@ pub fn cor1m_study(capture: &Capture, c: &Correlation) -> Study {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dollars_use_german_separators_and_a_true_minus() {
+        assert_eq!(dollars(-3819.4), "−3.819 $");
+        assert_eq!(dollars(1_234_567.0), "+1.234.567 $");
+        assert_eq!(dollars(-762.0), "−762 $");
+        assert_eq!(dollars(0.2), "+0 $");
+    }
 
     #[test]
     fn implied_correlation_recovers_a_known_value() {

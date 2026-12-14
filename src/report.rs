@@ -325,7 +325,7 @@ fn evaluate(
         && (hi - lo) / book.index.abs() > 0.1
     {
         notes.push(format!(
-            "Faktor-Vega-Rest unsicher: 90-%-Band {} bis {} % des Index-Vegas (Diagnose)",
+            "Faktor-Rest unsicher: 90-%-Band {} bis {} % des Index-Vegas (Diagnose)",
             format!("{:+.1}", 100. * lo / book.index.abs()).replace('.', ",").replace('-', "−"),
             format!("{:+.1}", 100. * hi / book.index.abs()).replace('.', ",").replace('-', "−")
         ))
