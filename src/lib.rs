@@ -14,4 +14,5 @@ pub mod risk;
 pub mod selection;
 pub mod shock;
 pub mod turnover;
+pub mod vol;
 pub mod walk;
