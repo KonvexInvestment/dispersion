@@ -1,7 +1,10 @@
 [package]
 name = "dispersion"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+description = "Entscheidungswerkzeug für Long Dispersion: SPXW gegen Einzelwerte, nur lesend gegenüber Interactive Brokers"
 publish = false
 default-run = "dispersion"
 
