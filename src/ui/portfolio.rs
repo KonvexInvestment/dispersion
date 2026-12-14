@@ -74,10 +74,10 @@ impl Dashboard {
         self.signal(ui, chart, s, r);
         self.allocation(ui, pie, &r.book, &r.diag, s);
         ui.add_space(GAP);
-        self.positions(ui, s, r);
+        self.holdings_table(ui, s, r);
     }
 
-    fn positions(&mut self, ui: &mut Ui, s: &State, r: &Report) {
+    fn holdings_table(&mut self, ui: &mut Ui, s: &State, r: &Report) {
         let report = r;
         let rows = &r.book.rows;
         let h = 40.;
