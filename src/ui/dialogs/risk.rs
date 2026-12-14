@@ -305,7 +305,7 @@ impl Dashboard {
         );
         para(
             ui,
-            "Ein Wert im Zielband bezieht sich nur auf das geschätzte Faktor-Vega zum Bewertungszeitpunkt. Skew, Delta, Gamma und basiswertspezifische IV-Sprünge bleiben bestehen.",
+            "Das Band gilt für das Roh-Vega zum Bewertungszeitpunkt, also +1 IV-Punkt für alle Werte. Korrelationsänderungen, Skew, Delta, Gamma und einzelne IV-Sprünge bleiben offen; dafür stehen Faktor-Diagnose und Stresstests.",
             MUTED,
         );
         let a = region(ui, 39.);
@@ -379,6 +379,29 @@ impl Dashboard {
                     TEXT,
                 ),
                 (
+                    if r.hedge.held {
+                        "Delta 1 %   ·   Start-Hedge / neu gehedgt"
+                    } else {
+                        "Delta 1 %   ·   nach Hedge"
+                    },
+                    if r.hedge.held {
+                        format!("{}   /   {}", cash(r.hedge.after, 0), cash(r.hedge.fresh_after, 0))
+                    } else {
+                        cash(r.hedge.after, 0)
+                    },
+                    if r.hedge.lines.iter().any(|l| l.units != l.fresh) { AMBER } else { BODY },
+                ),
+                ("Theta je Tag", cash(b.theta, 0), BODY),
+                (
+                    "Paketversatz   ·   Alter",
+                    format!(
+                        "{} s   ·   {} s",
+                        r.latest - r.oldest,
+                        (now() - r.oldest).max(0)
+                    ),
+                    if mode == Mode::Live { BODY } else { AMBER },
+                ),
+                (
                     "Faktor-Diagnose   ·   90-%-Band",
                     r.factor.as_ref().map_or("–".into(), |f| {
                         format!(
@@ -429,7 +452,7 @@ impl Dashboard {
         if button(
             ui,
             rect(a.left() + 176., a.top(), 155., 38.),
-            "Vega-Modell",
+            "Verfahren",
             Icon::Info,
             Quiet,
         ) {

@@ -306,7 +306,7 @@ impl Dashboard {
         if button(
             ui,
             rect(m.left() + PAD, m.bottom() - 55., 145., 36.),
-            "Vega-Modell",
+            "Verfahren",
             Icon::Info,
             Quiet,
         ) {

@@ -70,7 +70,7 @@ impl Driver {
             "disconnect"=>vec![Verify(10),Click("Kurse laden"),Wait,CheckDisconnect,Shot("disconnected"),Click("IB-Daten"),Shot("unavailable")],
             "fixed"=>vec![Verify(10),Click("Kurse laden"),Shot("collect"),Wait,CheckFixed,Shot("checked"),Click("IB-Daten"),Scroll(630.),Shot("verified")],
             "fixed15"=>vec![Verify(15),Click("Kurse laden"),Wait,CheckFixed,Shot("fifteen")],
-            "monitor"=>vec![Verify(10),Click("Kennzahl Vega-Rest / Pkt."),Shot("monitor"),Click("Grenzwerte"),Shot("monitor-limits"),Close,Click("Status Vega-Rest"),Click("Vega-Modell"),Shot("explanation"),Close],
+            "monitor"=>vec![Verify(10),Click("Kennzahl Vega-Rest / Pkt."),Shot("monitor"),Click("Grenzwerte"),Shot("monitor-limits"),Close,Click("Kennzahl Vega-Rest / Pkt."),Click("Verfahren"),Shot("explanation"),Close],
             "replay"=>vec![Verify(10),Replay,Click("Status Vega-Rest"),Shot("replay"),Click("Vega-Anpassung-Halbes Band"),Shot("buffer"),Click("Vega-Anpassung-Zielgewichte"),Shot("retarget"),Close,Shot("drift")],
             "list"=>vec![Click("IB-Daten"),Click("Eingangsdaten"),Shot("inputs"),Close],
             "list-scan"=>vec![Click("IB-Scan"),Click("Scan starten"),Shot("list-scanning"),Wait,Click("Hinweis Vergleichen"),Shot("list-review"),Click("Scan übernehmen"),Wait,Verify(10),Shot("list-complete"),Click("Korbwahl"),Shot("list-selection")],

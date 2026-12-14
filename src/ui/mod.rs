@@ -261,7 +261,7 @@ impl Dashboard {
                 }
                 middle(p, area, title, med(13.), col);
                 let tip = format!(
-                    "{} je SPX-IV-Punkt  ·  Zielband ±{}\n{}  ·  Die App ändert die Mengen nur auf Anforderung.",
+                    "Vega-Rest {} bei +1 IV-Punkt für alle Werte  ·  Band ±{}\n{}  ·  Die App ändert die Mengen nur auf Anforderung.",
                     cash(report.book.residual, 2),
                     percent(s.plan.tolerance, 2),
                     mode.label()

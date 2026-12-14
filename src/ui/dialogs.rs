@@ -149,7 +149,7 @@ impl Dashboard {
             Dialog::Delta => ("Delta je Basiswert".into(), 695.),
             Dialog::Detail => (format!("{}   ·   Straddle", self.inspected), 675.),
             Dialog::Compare => ("10 oder 15 Aktien".into(), 753.),
-            Dialog::Model => ("Modell und Datenbasis".into(), 680.),
+            Dialog::Model => ("Verfahren und Grenzen".into(), 680.),
             Dialog::Checks => ("Modellgrenzen".into(), 650.),
             Dialog::Adjust => ("Vega-Monitor".into(), 678.),
         };
@@ -346,24 +346,24 @@ impl Dashboard {
     fn model(&mut self, ui: &mut Ui, s: &State) {
         for (t, v) in [
             (
-                "Vega je SPX-IV-Punkt",
-                "Ein gemeinsamer Volatilitätsschock trifft jede Aktie anders. Das Modell multipliziert die IB-Vegas von Call und Put mit 100, der signierten Stückzahl und dem IV-Beta. Die Summe misst USD je zusätzlichem SPX-IV-Punkt.",
+                "Signal",
+                "Implizite Korrelation nach der Konvention von Cboe: SPX und die 50 größten Werte nach SPY-Gewicht, je 0,5-Delta-IV aus dem eigenen Smile des Handelsverfalls. Dagegen steht die realisierte Korrelation mit denselben Gewichten über 21 und 63 Tage; es zählt der höhere Wert. Die Break-even-Korrelation enthält Spreads und Hedgekosten bis Verfall. „Einstieg prüfen“ verlangt 5 Punkte Abstand und keinen erwarteten Verlust bei 0,9-facher Aktienvola. Das Signal verfällt nach 30 Minuten.",
             ),
             (
-                "Schätzung und Grenzen",
-                "120 tägliche Änderungen der 30-Tage-IV von IB bestimmen das Beta. Die Schätzung begrenzt einzelne Änderungen auf ±6 Punkte und zieht die Steigung um 10 % zu eins. Im Stress gelten nur Tage mit steigender SPX-IV. Ein einzelner Index-Straddle kann kein ganzes Volatilitätsprofil neutralisieren.",
+                "Buch",
+                "Je Titel der Strike mit dem kleinsten Straddle-Delta unter den OI- und Spreadgrenzen. Die Mengen gleichen das Roh-Vega aus IB aus: Summe der Aktien-Straddles gegen den SPXW-Short, Ziel je Titel nach Indexgewicht. Titel mit Quartalszahlen vor Verfall oder ungeprüftem Termin kommen nicht in den Korb.",
             ),
             (
-                "Korrelation",
-                "Die implizite Korrelation ist ein Gleichkorrelations-Proxy aus SPX-IV und den heutigen Vega-Anteilen der ausgewählten Aktien. Die realisierte Korrelation nutzt die letzten 21 Tagesrenditen im Korb. Die Differenz ist kein direkt handelbarer Ertrag.",
+                "Hedge",
+                "Aktien in Stück, der Index in MES oder SPY. Der Hedge wird beim Festlegen bestimmt und mit dem Modell gespeichert. Danach zeigt die App den Rest gegen diesen Start-Hedge und daneben, was ein neuer Hedge hielte. Ganze MES lassen bei kleinen Indexpositionen einen Rest.",
             ),
             (
-                "Indexabbildung",
-                "100 Tagesrenditen für die Anpassung, 20 zur Kontrolle. Die Auswahl berücksichtigt Kursabweichung, Open Interest, Spreads und Konzentration. Die aktuellen Vega-Anteile nach Stückelung weichen von den angestrebten Kursgewichten ab.",
+                "Faktor-Diagnose",
+                "IV-Betas der Korbtitel zum SPX auf Tagen ohne bekannte Fehler der IB-IV, mit 90-%-Band aus einem Block-Bootstrap. Sie zeigt, wie viel Vega bei einem gemeinsamen Volaschock offen bleibt, und ändert keine Mengen.",
             ),
             (
-                "Risiko und Kosten",
-                "IB liefert Delta, Gamma, Theta und Vega pro Option. Die Summen berücksichtigen Vorzeichen und den Multiplikator. Lokale Szenarien approximieren europäische Preisänderungen. Die IB-Neubewertung ist eine getrennte Modellrechnung. Keine Marginprüfung, Ausführung oder Depotüberwachung.",
+                "Risiko und Grenzen",
+                "Jedes Leg wird mit Black-76 auf seinem Forward neu bewertet: Sticky Strike, Sticky Moneyness oder mit steilerem Index-Skew. Die IB-Neubewertung dient als Gegenprobe. Aktienoptionen sind amerikanisch; das Modell rechnet europäisch auf dem Parity-Forward. Keine Orders, keine Margin, kein Depotabgleich.",
             ),
         ] {
             subtitle(ui, t);
@@ -373,9 +373,14 @@ impl Dashboard {
             para(
                 ui,
                 format!(
-                    "Aktuelles Zielband ±{} des SPXW-Vegas. Die Roh-Vegas ergeben {} bei +1 IV-Punkt für alle Basiswerte.",
-                    percent(s.plan.tolerance, 2),
-                    cash(r.book.raw, 2)
+                    "Vega-Rest {} ({} % des SPXW-Vegas, Band ±{}) bei +1 IV-Punkt für alle Werte.{}",
+                    cash(r.book.residual, 0),
+                    signed(r.book.pct, 2),
+                    percent(s.plan.tolerance, 1),
+                    r.factor.as_ref().map_or(String::new(), |f| format!(
+                        " Faktor-Rest {} % des Index-Vegas.",
+                        signed(f.pct(f.residual), 1)
+                    ))
                 ),
                 BODY,
             );
