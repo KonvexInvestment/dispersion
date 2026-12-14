@@ -65,7 +65,7 @@ impl Dashboard {
             region(ui, height),
             if width < 1110. { 0.615 } else { 0.655 },
         );
-        self.chart(ui, chart, &r.diag, false);
+        self.signal(ui, chart, s, r);
         self.allocation(ui, pie, &r.book, &r.diag, s);
         ui.add_space(GAP);
         self.positions(ui, s, r);

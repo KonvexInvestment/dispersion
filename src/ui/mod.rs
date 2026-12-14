@@ -8,6 +8,7 @@ mod portfolio;
 #[cfg(feature = "qa")]
 mod qa;
 mod risk;
+mod signal;
 mod style;
 use crate::desk::{Engine, Mode, State, now};
 use chrono::NaiveDate;

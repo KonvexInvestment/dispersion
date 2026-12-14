@@ -15,33 +15,12 @@ fn area(p: &Painter, pts: &[Pos2], bottom: f32, color: Ink) {
     }
     p.add(Shape::mesh(m));
 }
-fn spark(p: &Painter, r: Rect, v: &[f64], c: Ink) {
-    if v.len() < 2 {
-        return;
-    }
-    let low = v.iter().copied().fold(f64::INFINITY, f64::min);
-    let high = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let path: Vec<_> = v
-        .iter()
-        .enumerate()
-        .map(|(i, x)| {
-            pos2(
-                r.left() + r.width() * i as f32 / (v.len() - 1) as f32,
-                r.bottom() - r.height() * ((x - low) / (high - low).max(0.001)) as f32,
-            )
-        })
-        .collect();
-    area(p, &path, r.bottom() + 2., c);
-    p.line(path, Stroke::new(1.45, c));
-}
 
 impl Dashboard {
     pub(super) fn metrics(&mut self, ui: &mut Ui, s: &State, r: &Report) {
         let rects = region(ui, 111.);
         let w = (rects.width() - 3. * GAP) / 4.;
         let p = ui.painter();
-        let h = &r.diag.history;
-        let end = h.last().unwrap();
         let b = &r.book;
         let eligible = b.pct.abs() <= s.plan.tolerance;
         let color = if eligible { MINT } else { RED };
@@ -50,13 +29,22 @@ impl Dashboard {
             .iter()
             .map(|r| 2 * i64::from(r.qty.abs()))
             .sum::<i64>();
+        let c = r.correlation.as_ref();
+        let real = c.and_then(|c| c.forecast());
+        let cor1m = s
+            .snap
+            .as_ref()
+            .and_then(|q| q.capture.as_deref())
+            .and_then(|q| q.reference("COR1M"))
+            .and_then(|x| x.last);
+        let implied = c.and_then(|c| c.implied);
         for (i,(title,value,small,ink,tip)) in [
-            ("Faktor-Vega / Pkt.",cash(b.residual,2),format!("{} %  ·  Ziel ±{} %",signed(b.pct,2),num(s.plan.tolerance,2)),color,
-            "Rest in USD für einen zusätzlichen SPX-IV-Punkt bei den geschätzten IV-Betas. Zum Öffnen des Vega-Monitors klicken."),
-            ("Implizite Korrelation",pct(end.implied),format!("30T-IV  ·  {}",short(end.date)),TEXT,
-            "Gleichkorrelations-Proxy aus den letzten abgeschlossenen 30-Tage-IV-Reihen bei IB. Die ausgewählten Aktien ersetzen nur einen Teil des Index."),
-            ("Realisierte Korrelation",pct(end.realized),format!("21T  ·  Abstand {}",diff(end.implied-end.realized)),TEXT,
-            "Aus der Varianz des Aktienkorbs über 21 Handelstage. Abstand entspricht impliziter minus realisierter Korrelation."),
+            ("Vega-Rest / Pkt.",cash(b.residual,2),format!("{} %  ·  Band ±{} %",signed(b.pct,2),num(s.plan.tolerance,2)),color,
+            "Rest aus IB-Vegas in USD je Vola-Punkt: Summe der Aktien-Straddles plus SPXW-Short. Zum Öffnen des Vega-Monitors klicken."),
+            ("Implizite Korrelation",implied.map_or("–".into(),pct),cor1m.map_or("COR1M –".into(),|v| format!("COR1M {}  ·  Abstand {}",percent(v,2),implied.map_or("–".into(),|x| diff(x-v/100.)))),TEXT,
+            "Cboe-Konvention: Top 50 nach SPY-Gewicht, 0,5-Delta-IV aus dem eigenen Smile des Handelsverfalls. COR1M ist der zeitgleiche Vergleichswert von Cboe (andere Laufzeit, S&P-Gewichte)."),
+            ("Realisierte Korrelation",real.map_or("–".into(),pct),c.map_or("–".into(),|c| format!("Max. aus 21T {} und 63T {}",c.realized[0].map_or("–".into(),pct),c.realized[1].map_or("–".into(),pct))),TEXT,
+            "Mit denselben Gewichten aus der SPX-Varianz und den Einzelvolas über 21 und 63 abgeschlossene Handelstage. Für das Signal zählt der höhere Wert."),
             ("Netto-Theta",cash(b.theta,0),format!("pro Tag  ·  {contracts} Kontrakte"),tonality(b.theta),
             "Summe des IB-Modell-Thetas beider Seiten in USD pro Tag, einschließlich der Stückzahlen und des Multiplikators.")
         ].into_iter().enumerate(){
@@ -78,9 +66,6 @@ impl Dashboard {
                     p.rect_filled(line.shrink2(vec2(space*0.1,0.)),3,rgb(0x23564e));
                     let at=a.center()+vec2((b.pct/s.plan.tolerance).clamp(-1.18,1.18) as f32*space*0.4,0.);
                     p.circle(at,6.,color,Stroke::new(2.,PANEL));
-                }else if i==1||i==2 {
-                    let v:Vec<_>=h[h.len().saturating_sub(33)..].iter().map(|z|if i==1{z.implied}else{z.realized}).collect();
-                    spark(p,a,&v,if i==1{MINT}else{LILAC});
                 }
             }
             if response.on_hover_text(tip).clicked() {
