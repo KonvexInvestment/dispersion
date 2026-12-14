@@ -1,90 +1,83 @@
-DISPERSION · SPX 0.3.0
+DISPERSION · SPX 0.4.0
 Native Rust-App für macOS auf Apple Silicon
+
+WOFÜR
+
+Die App hilft bei der Entscheidung über Long Dispersion: SPXW-Straddles
+verkaufen, Straddles auf große Einzelwerte desselben Verfalls kaufen.
+Sie vergleicht die implizite Korrelation mit der realisierten und mit
+der Break-even-Korrelation nach Kosten und zeigt daraus ein Signal.
+Sie sendet keine Orders und liest weder Konto noch Positionen.
+Die Zahlen sind Modellwerte, keine Anlageberatung.
 
 START
 
-Entpacke die ZIP-Datei und öffne Dispersion.app im Finder.
-Oberfläche, IB-Anbindung und Berechnungen laufen in einem Programm.
-Du brauchst keine Rust-Installation. ⌘Q beendet die App.
+Entpacke die ZIP-Datei und öffne Dispersion.app im Finder. Du brauchst
+keine Rust-Installation. ⌘Q beendet die App.
 
-Für Marktdaten meldest du dich lokal in der Trader Workstation oder
+Für Marktdaten meldest du dich lokal in der Trader Workstation oder im
 IB Gateway an und aktivierst die Socket-API. „Read-Only API“ kann aktiv
-bleiben. Erforderlich sind Berechtigungen für SPX, die Aktien, ihre
-Optionen und die Tageshistorien.
+bleiben. Nötig sind Echtzeitdaten für SPX und SPXW-Optionen, die Aktien
+und ihre Optionen, die Cboe-Indizes VIX, COR1M und COR3M sowie SPY und
+MES.
 
-OHNE GESPEICHERTEN KORB
+VOR DEM ERSTEN SCAN
 
-Beim ersten Start beginnt der Scan auf TWS-Port 7496. Er dauert mehrere
-Minuten. Unter „IB-Scan“ kannst du TWS Paper (7497), Gateway (4001) oder
-Gateway Paper (4002) wählen. Prüfe bei Bedarf zuerst Verfälle und SPXW-OI.
-Mit vorhandenem Korb lässt sich je Termin auch das Aktien-OI abfragen.
+Unter ⌘4 IB-Daten → „Eingangsdaten“ zwei Dateien importieren:
 
-MIT GESPEICHERTEM KORB
+1. Die Bestandsdatei des SPY von State Street (Excel). Daraus kommen
+   die 50 größten Werte und ihre Gewichte. Älter als 10 Tage sperrt
+   das Signal.
+2. Die Quartalsdatei (CSV) mit Termin, Zeitpunkt und zwei Quellen je
+   Titel. Ein Termin vor Verfall oder ein ungeprüfter Titel sperrt den
+   Titel. Das Prüfdatum darf höchstens 7 Tage alt sein.
 
-„Kurse laden“ (⌘⇧R) aktualisiert die 22 oder 32 Optionsserien des
-bestehenden Modells samt OI und Handelskalender. Kurs- und IV-Historien,
-Referenzkurse, Verfall und Mengen bleiben fest. Ein fehlgeschlagener
-Abruf lässt den gespeicherten Stand erhalten.
-
-„IB-Scan“ (⌘R) wählt Kontrakte, Titel und Mengen für den gewünschten
-Verfall neu. Über „Vergleichen“ siehst du die Unterschiede zum bisherigen
-Korb. Erst „Scan übernehmen“ speichert diesen Vorschlag. „Scan verwerfen“
-oder Beenden verwirft die Vorschau.
+Dann „IB-Scan“ (⌘R) starten. Ein Scan dauert rund neun Minuten.
 
 DIE FÜNF ANSICHTEN
 
 ⌘1   Übersicht
-     „Strategie“ ändert Richtung, Anzahl der Aktien und Indexstraddles,
-     Vega-Toleranz, Mindest-OI für Aktien und SPXW sowie das Spreadlimit.
-     Ein Klick auf eine Positionszeile zeigt die IB-Daten beider Optionen.
-     „TWS-Liste“ exportiert die Optionskennungen für eine Watchlist.
-
-     Ein Klick auf „Faktor-Vega“ öffnet den Vega-Monitor mit Zielband und
-     Live-Verlauf. Bei Abweichungen vergleiche „Spreadkosten“, „Halbes
-     Band“ und „Zielgewichte“. „Modell anpassen“ prüft bei geöffnetem
-     Markt die ausgewählten Mengen anhand eines neuen IB-Pakets.
-     „Protokoll“ zeigt Messungen und Verbindungsfehler der Sitzung.
-     „Protokoll-CSV“ oder ⌘E im Dialog speichert den Verlauf. Exportiere
-     vor Modellwechsel, neuem Handelstag oder Beenden.
+     Signal mit Gültigkeit (30 Minuten), implizite und realisierte
+     Korrelation, COR1M und COR3M, Break-even und Kosten. Darunter die
+     Modellpositionen mit Hedge, Greeks und Ziel/Ist. Ein Klick auf
+     eine Zeile zeigt die IB-Daten beider Optionen. Ein Klick auf den
+     Vega-Rest öffnet den Vega-Monitor mit Delta, Theta und Frische
+     der Kurse.
 
 ⌘2   Korbwahl
-     Vergleiche zehn und 15 Titel. Ein Titelausschluss berechnet den
-     Korb neu.
+     Kandidaten in Gewichtsreihenfolge mit dem Grund jedes Ausschlusses.
+     Vergleich zehn gegen 15 Titel.
 
 ⌘3   Risiko
-     Wähle eine Zelle der Kurs-/IV-Matrix für die IB-Neubewertung.
+     Kurs-IV-Raster in drei Modi (Sticky Strike, Sticky Moneyness,
+     Skew-Versteilung), Vega nach Moneyness, Stresstests mit und ohne
+     Hedge. Ein Klick in das Raster lässt IB den Schock nachrechnen.
 
 ⌘4   IB-Daten
-     Hier stehen Datenstand, Abrufprobleme und die Eingangsdaten.
-     Vor dem ersten Scan: unter „Eingangsdaten“ die Bestandsdatei des
-     SPY von State Street (Excel) importieren. Der Scan umfasst SPX und
-     die 50 größten Werte daraus. Danach die Quartalsdatei (CSV) mit
-     zwei Quellen je Titel importieren. Ohne beide Dateien gibt es kein
-     Signal.
+     Eingangsdaten, Quartalstermine, Datenqualität der IB-IV, Abruf-
+     status und Sitzungsprotokoll. „Kurse laden“ (⌘⇧R) bewertet die
+     festgelegten Serien neu, ohne Titel oder Mengen zu ändern.
 
 ⌘5   Modell-P&L
-     Ab dem zweiten Kurspaket zeigt die App die Wertänderung einschließlich
-     einer Schätzung der Spreads und die Beiträge der IB-Greeks. ⌘E
-     exportiert in dieser Ansicht den Vergleich, sonst die einzelnen Legs.
-     Ein neu festgelegter Korb setzt den Vergleich zurück.
+     Wertänderung seit der Festlegung, zerlegt nach Greeks.
 
-DATEN UND RISIKO
+⌘, öffnet die Strategie (Korbgröße, SPXW-Straddles, Vega-Band, Mindest-
+OI, Spreadlimit). ⌘E exportiert die aktuelle Ansicht.
 
-Die App speichert die Aufnahme und die festen Modellmengen lokal.
-Beim Start über den Finder liegen die Dateien unter
+DATEN UND GRENZEN
+
+Die Finder-App speichert unter
 ~/Library/Application Support/Dispersion SPX/local/
-„Datenpfad kopieren“ zeigt den tatsächlich verwendeten Ordner.
-Ein Neustart lädt die Referenz. Neue Bewertungen verbleiben im Speicher.
+Die Dateien enthalten Marktdaten und deine Eingangsdateien. Halte sie
+privat.
 
 „Live“ verlangt vollständige, aktuelle Kurspakete im gemeinsamen
-Handelsfenster. „Frozen“ und „Archiv“ bezeichnen frühere Kurse.
-Die Überwachung benötigt eine laufende App, ein waches System und IB.
-Das Faktor-Vega misst die lineare Reaktion auf einen geschätzten
-gemeinsamen IV-Schock. Kurs- und IV-Bewegungen können das Zielband
-jederzeit verletzen. Der Index-Short-Straddle hat bei stark steigenden
-Kursen ein unbegrenztes Verlustrisiko.
+Handelsfenster. „Frozen“ und „Archiv“ bezeichnen frühere Kurse. Mit
+eingefrorenen Kursen gibt es kein Signal, und jedes Signal verfällt
+nach 30 Minuten. Der Index-Short-Straddle hat bei stark steigenden
+Kursen ein unbegrenztes Verlustrisiko. Das vega-neutrale Buch verliert,
+wenn die Korrelation steigt, etwa im Ausverkauf.
 
-Die App analysiert Modellpositionen. Sie sendet keine Orders, verwaltet
-kein Depot und berechnet keine reale Margin. Die ZIP enthält keine
-IB-Aufnahme. Die App ist lokal ad hoc signiert und nicht von Apple
-notarisiert. Einzelheiten stehen in Modell.md und IB-Vergleich.md.
+Was gegen das Verfahren spricht und was geprüft ist, steht in
+Modell.md. Die App ist lokal ad hoc signiert und nicht von Apple
+notarisiert.

@@ -1,82 +1,120 @@
-# Dispersion · SPX 0.3.0
+# Dispersion · SPX gegen Einzelwerte
 
-Native macOS-Anwendung in Rust für SPXW gegen zehn oder 15 Einzelwerte. Die Standardstrategie verkauft zwei Indexstraddles und kauft Aktienstraddles. Die App modelliert feste Stückzahlen und überwacht ihr Risiko. Sie fragt ausschließlich Marktdaten ab, sendet keine Orders und liest kein Depot.
+Native macOS-App in Rust für die Entscheidung über **Long Dispersion**: SPXW-Straddles verkaufen, Straddles auf große Einzelwerte desselben Verfalls kaufen. Die App liest Marktdaten von Interactive Brokers, rechnet die implizite Korrelation nach Cboe-Konvention, stellt sie der realisierten und der Break-even-Korrelation nach Kosten gegenüber und gibt daraus ein Signal. Dazu kommen ein vega-neutrales Modellbuch mit Strikes nahe Delta null, ein Delta-Hedge sowie Risiko-Szenarien mit Skew und Vega nach Moneyness.
+
+Die App sendet keine Orders und liest weder Konto noch Positionen. Ihre Zahlen sind Modellwerte und keine Anlageberatung.
+
+![Übersicht im Demostand](./docs/bilder/uebersicht.png)
+
+*Demostand mit synthetischen Daten (`examples/demo.rs`): Titel, Kurse, Gewichte und Termine sind erfunden. Alle Kennzahlen entstehen aus diesen Eingaben auf dem echten Rechenweg. Das Python-Audit bestätigt sie (527 Prüfungen, 0 Abweichungen).*
+
+## Einordnung
+
+Das Werkzeug beantwortet eine Frage: Ist die Korrelationsprämie im SPX gerade groß genug, um nach Kosten eine Long-Dispersion-Position zu rechtfertigen? Es macht sichtbar, worauf die Antwort beruht und wo sie unsicher ist. Eine Gewinnchance belegt es nicht. Mehrere Ergebnisse sprechen gegen das Verfahren oder begrenzen es:
+
+- **Kein Einstieg am Prüftag.** Am 14.12.2026 abends lag die implizite Korrelation bei 24,2 %, die realisierte bei 28,5 % (21 Tage) und die Break-even-Korrelation nach Kosten bei 19,9 %. Das Signal lautete „Kein Einstieg“.
+- **Kleine, unbeständige Prämie.** Im letzten Jahr lag COR1M nur in 6 von 11 Monatsblöcken über der danach realisierten Korrelation, im Mittel um +1,3 Punkte.
+- **Vega-neutral heißt nicht korrelationsneutral.** Das Buch ist lang in Einzelwert-Vega. Im Testfall mit genau 5 Punkten Abstand zum Break-even bleibt der Ertrag negativ (−762 $), wenn die Einzelvolas 10 % unter der impliziten realisieren. Das Signal lautet dann „Grenzfall“. Gegen den IV-Faktor ist das vega-neutrale Buch um etwa 27 % des Index-Vegas short (90-%-Band −43 % bis −11 %).
+- **Fehlerhafte IB-Historie.** Die tägliche IV von IB liegt seit Oktober 2026 an vielen Tagen zu tief, nicht nur an starken Verlusttagen. Wo es einen Cboe-Volaindex gibt, markiert die App solche Tage. Für alle anderen Titel greift nur eine Kalenderregel, und die erfasst 16 von 51 gefundenen Fehltagen. Bei AAPL und GOOGL gibt es zudem mehr Fehlalarme als geplant (5,9 % und 4,4 % statt höchstens 2 %).
+- **Quartalstermine meist geschätzt.** Bei 43 von 45 Titeln ohne Termin vor Verfall stützt sich das auf Kalenderschätzungen für den nächsten Termin.
+- **Modellgrenzen.** Der Index ist mit SPY-Gewichten statt S&P-Streubesitzgewichten gerechnet. Die Optionen werden europäisch bewertet, Einzelwertoptionen sind aber amerikanisch. Der Abgleich der eigenen IV mit IB verfehlte am Prüfabend das 95-%-Ziel knapp (1,08 statt 1,0 Punkte). Ein MES deckt 5 SPX-Einheiten ab, bei kleinen Büchern bleibt deshalb ein Index-Delta. Die Handelsregel ist nicht über die Zeit getestet.
+
+Die Einzelheiten stehen in der [Modellbeschreibung](./docs/Modell.md) und im [Prüfprotokoll](./docs/Pruefung.md).
+
+### Entstehung
+
+Version 0.3.0 hat Codex mit GPT-6.3 Astra gebaut. Sie ist der erste Commit dieses Repos und unverändert. Eine fachliche Prüfung fand sieben Mängel, Version 0.4.0 behebt sie:
+
+| Befund in 0.3.0 | Stand in 0.4.0 |
+|---|---|
+| kein Einstiegssignal; Korrelation mit Korbgewichten und einem Strike aus dem Geld | Cboe-Konvention mit SPY-Gewichten der 50 größten Werte und 0,5-Delta-IV; Break-even nach Kosten, Vergleich mit COR1M und COR3M, Signal mit Gültigkeit |
+| Strikes nach Open Interest; Delta rund 7.000 $ je 1 % SPX, kein Hedge | Strike mit kleinstem Straddle-Delta; Hedge in Aktien und MES oder SPY, gespeichert als Start-Hedge |
+| Zielband ±1 % Faktor-Vega trotz rund 14 % Schätzfehler | Mengen vega-neutral auf Roh-Vega, Faktor-Rest nur noch als Diagnose mit Bootstrap-Band |
+| Quartalszahlen nicht berücksichtigt | Quartalsdatei mit zwei Quellen je Titel; Termin vor Verfall oder ungeprüft sperrt den Titel |
+| fehlerhafte IB-IV-Historie | Prüfung gegen Cboe-Volaindizes, markierte Tage fallen aus der Schätzung |
+| Testdaten mit allen Betas gleich 1 | Tests mit bekannten Betas von 0,4 bis 1,6 und Parität mit Python |
+| kein Vega nach Strikes, kein Vanna und Volga, keine Skew-Szenarien | Szenarien mit Sticky Strike, Sticky Moneyness und Skew-Versteilung, Vega nach Moneyness (ein Verfall), Vanna und Volga, IB-Neubewertung als Gegenprobe |
+
+## Voraussetzungen
+
+- macOS auf Apple Silicon, Rust 1.95 oder neuer.
+- TWS oder IB Gateway, lokal angemeldet, Socket-API aktiv. Die Option „Read-Only API“ kann aktiv bleiben.
+- Echtzeitdaten für SPX und SPXW-Optionen, die Aktien und ihre Optionen, die Cboe-Indizes (VIX, COR1M, COR3M, VXAPL, VXAZN, VXGOG, VXGS, VXIBM) sowie SPY und MES. Verzögerte Daten weist die App zurück.
+- Zwei Eingangsdateien, die die App nicht selbst beschafft:
+  - die **SPY-Bestandsdatei** von State Street (xlsx mit den Spalten „Ticker“ und „Weight“) oder eine CSV `as_of,ticker,weight_pct`. Älter als 10 Tage sperrt das Signal.
+  - die **Quartalsdatei** als CSV mit den Spalten `symbol,coverage_until,status,date,timing,source_1,source_2,checked_at,notes`. Status ist `confirmed`, `estimated`, `none_before`, `released` oder `unknown`, Zeitpunkt `BMO`, `AMC` oder `UNK`. Je Titel sind zwei getrennte Quellen nötig, das Prüfdatum darf höchstens 7 Tage alt sein.
 
 ## Start
 
-1. Öffne [Dispersion.app](./release/Dispersion.app) per Doppelklick im Finder. Die App lädt die zuletzt gespeicherte IB-Aufnahme deines Benutzerkontos. Für einen anderen Mac mit Apple Silicon gibt es das [Paket inkl. Anleitung](./release/Dispersion-SPX-macOS-arm64.zip). Es enthält keine Marktdaten. Eine Rust-Installation ist für die fertige App nicht erforderlich.
-2. Für den Datenabruf müssen TWS oder IB Gateway lokal angemeldet und die Socket-API aktiviert sein. Die IB-Option „Read-Only API“ kann aktiv bleiben. Erforderlich sind Berechtigungen für SPX, die Aktien, die Optionen und die Tageshistorien. [IBKR zu den Voraussetzungen für die Greeks](https://www.interactivebrokers.com/docs/tws-api/doc/md/option-greeks).
-3. Ohne Aufnahme startet die App mit einem IB-Scan auf 7496. Für 80 Aktien und den Index dauerte der native Ersttest rund sechs Minuten. Unter **IB-Scan** kannst du Anschluss und Verfall wählen. **Verfälle und SPXW-OI prüfen** sucht gemeinsame Termine. Die Spalte **Aktien-OI** prüft die Abdeckung des bisherigen Korbs je Termin.
-4. **Kurse laden** aktualisiert die 22 oder 32 Serien eines bestehenden Korbs in einem gemeinsamen Abruf. Auswahl, Stückzahlen und Referenzkurse bleiben fest. **IB-Scan** prüft dagegen das gesamte konfigurierte Universum für den gewählten Verfall. Bei vorhandenem Modell erscheint **Vergleichen**. Die Vorschau zeigt Änderungen und einmalige Spreadkosten. **Scan übernehmen** ersetzt den bisherigen Korb. **Scan verwerfen** oder Beenden verwirft die Vorschau.
-5. Ein Neustart öffnet das zuletzt festgelegte Modell. Nur die Referenz ist dauerhaft gespeichert. Die letzte Kursbewertung, der Messverlauf und ein offener Vergleich bleiben im Arbeitsspeicher. Schließe das Fenster oder nutze ⌘Q zum Beenden.
+```sh
+cargo build --release --locked
+./target/release/dispersion            # mit IB, Port 7496
+./target/release/dispersion --offline  # nur gespeicherte Daten
+```
 
-Der Release ist für Apple Silicon kompiliert und lokal ad hoc signiert. Eine Apple-Notarisierung liegt nicht vor. Die Oberfläche wird mit egui/eframe, winit und wgpu über Metal gezeichnet. Der Rust-Prozess verbindet sich direkt per TCP mit dem lokalen IB-Port.
+Unter **IB-Daten → Eingangsdaten** zuerst beide Dateien importieren, dann **IB-Scan** (⌘R) starten. Ein Scan über SPX und 50 Werte dauerte am 14.12.2026 rund neun Minuten.
+
+Ohne IB lässt sich die App mit dem Demostand ansehen:
+
+```sh
+DISPERSION_HOME="$PWD/demo" cargo run --release --locked --example demo
+DISPERSION_HOME="$PWD/demo" ./target/release/dispersion
+```
+
+Ein Demostand öffnet sich nur offline und trägt überall die Kennung „Demo“. Der Generator überschreibt kein `latest.json`, das kein Demostand ist.
+
+`cargo run --release --locked --example package_macos` baut eine Finder-App samt ZIP in `release/`. Sie ist ad hoc signiert und nicht von Apple notarisiert. Die Finder-App speichert unter `~/Library/Application Support/Dispersion SPX/local/`.
 
 ## Bedienung
 
-| Bereich | Was du hier prüfen kannst |
+| Ansicht | Inhalt |
 |---|---|
-| Übersicht | Faktor-Vega, Korrelation, Theta und Stückzahlen. Die Positionszeile öffnet Bid/Ask, ConID, OI, IV und IB-Modell-Greeks je Call und Put. **Hedge**, **Greeks** und **Ziel / Ist** ändern die Spalten. **CSV** speichert eine Zeile pro Leg. **TWS-Liste** exportiert die Optionenkontrakte für eine Watchlist. |
-| Korbwahl | 10 und 15 Titel vergleichen. **Kosten & OI** prüft strengere Liquiditätsgrenzen auf demselben Scan. Neben Mindest-OI und Spreads sind die Folgen für Abbildung und Stress-Vega sichtbar. Ein Ausschluss, eine Wiederaufnahme oder **Filter anwenden** berechnet den Modellkorb neu. |
-| Risiko | Faktor-Vega, Roh-Vega, Stress-Beta, Nettoprämie, Spreadkosten und 63 lokale Kurs-/IV-Szenarien. Ein Klick in die Matrix öffnet die gesonderte **IB-Neubewertung** für den ausgewählten Schock. Der Delta-Schalter wirkt auf Matrix und Stresstests. **Weitere Zeitfenster** vergleicht drei Vega-Regeln mit rollierender Titelauswahl. |
-| IB-Daten | Empfangszeiten in Berlin, Verfall, Abdeckung, fehlende Kontrakte und Fehler. **Sitzungsprotokoll** zeigt die gültigen Live-Messungen und die gescheiterten Abrufe des Handelstages. **Aktienliste** lädt oder bearbeitet die Vorauswahl für den nächsten Scan. |
-| P&L | Veränderung des Modellkorbs seit der letzten Festlegung. Zeigt Mid, Bid/Ask, IB-Modellwert und die Beiträge von Delta, Gamma, gemeinsamer und relativer IV sowie gegebenenfalls Theta. Erst nach einem zweiten Kurspaket erscheint ein Ergebnis. Der Export enthält eine Zeile pro Straddle-Position. |
-| Strategie | Richtung, Korbgröße, Anzahl der SPXW-Straddles, Vega-Band, getrenntes Mindest-OI für Aktien und Index sowie ein gemeinsames Spreadlimit. Ein neuer Scan berücksichtigt OI und Spread auch bei der Strike-Suche. |
+| ⌘1 Übersicht | Signal mit Gültigkeit, implizite und realisierte Korrelation, COR1M und COR3M, Break-even und Kosten. Modellpositionen mit Hedge, Greeks und Ziel/Ist. Ein Klick auf eine Zeile zeigt die IB-Daten beider Optionen. Ein Klick auf den Vega-Rest öffnet den **Vega-Monitor**. |
+| ⌘2 Korbwahl | Kandidaten in Gewichtsreihenfolge mit dem Grund jedes Ausschlusses, Vergleich 10 gegen 15 Titel. |
+| ⌘3 Risiko | Kurs-IV-Raster in drei Modi, Vega nach Moneyness, Vanna und Volga, Stresstests mit und ohne Hedge. Ein Klick in das Raster lässt IB denselben Schock nachrechnen. |
+| ⌘4 IB-Daten | Eingangsdaten, Quartalstermine, Datenqualität der IB-IV, Abrufstatus und Sitzungsprotokoll. **Kurse laden** (⌘⇧R) bewertet die festgelegten Serien neu. |
+| ⌘5 P&L | Veränderung des Modellbuchs seit der Festlegung, zerlegt nach Greeks. |
 
-Mit ⌘1 bis ⌘5 wechselst du zwischen den fünf Ansichten. ⌘⇧R lädt die Kurse des Korbs. ⌘R öffnet den Scan, ⌘, die Strategie, ⌘F die Kandidatensuche und ⌘E den Export der aktuellen Ansicht. Esc schließt Dialoge. Zahlenfelder lassen sich durch Klicken und Eingeben oder horizontales Ziehen ändern.
+![Risikoanalyse im Demostand](./docs/bilder/risiko.png)
 
-## Was „neutral“ bedeutet
+⌘, öffnet die Strategie, ⌘F die Kandidatensuche, ⌘E exportiert die aktuelle Ansicht. **TWS-Liste** schreibt die Kontrakte als `CON,ConID,SMART` für eine Watchlist, ohne Mengen.
 
-Das Ziel ist ein Faktor-Vega innerhalb von **±1 % des absoluten SPXW-Vegas**. Das Modell schätzt, wie die implizite Volatilität jeder Aktie auf einen Punkt SPX-IV reagiert. Alle Positions-Greeks stammen von IB. Ein neues Modell muss das gewählte Band und die Liquiditätsgrenzen einhalten. Bei zu geringer Kapazität oder verletzten Grenzen bleibt der bisherige Korb erhalten.
-
-Ein einzelner Volatilitätsfaktor kann weitere Risiken offenlassen. Bei einem isolierten Anstieg des Index ist der Verlust der Short-Call-Seite theoretisch unbegrenzt. Siehe [Options Industry Council zum Short Straddle](https://www.optionseducation.org/strategies/all-strategies/short-straddle). Im Test des ausgewählten Korbs verschob sich das Faktor-Vega schon bei einem einzelnen größeren Schock deutlich. Die [Modellbeschreibung](./docs/Modell.md) erklärt die Schätzung, die Gegenprobe und die Grenzen des Verfahrens.
-
-### Überwachung
-
-- **Live** verlangt für alle ausgewählten Legs vollständige Echtzeitwerte und aktuelle OI-Pakete. Jedes Kurspaket darf höchstens 12 Sekunden Zeitversatz haben. Ab einem Alter von 25 Sekunden erlischt der Live-Status. Es zählen lokale Abrufzeiten. Ein Börsenzeitstempel für jede einzelne Modellberechnung ist damit nicht belegt.
-- **Frozen** bezeichnet zuletzt verfügbare IB-Werte außerhalb der gemeinsamen Sitzung. Sie können zeitlich auseinanderliegen. Das Open Interest belegt keine ausführbare Liquidität. **Archiv** kennzeichnet ältere Aufnahmen oder einen Stand ohne gültiges Live-Paket. **Offline** öffnet keine IB-Verbindung. Verzögerte Daten der Typen 3 und 4 werden verworfen. [IBKR zu den Datenarten](https://www.interactivebrokers.com/docs/tws-api/doc/md/delayed-data).
-- Bei laufender App überwacht ein eigener Rust-Task die Positionen auch während eines neuen Scans. Das gilt bei minimiertem Fenster, solange das System wach ist. Für das aktive Handelsfenster zählt die Schnittmenge der IB-Kalender mit Montag bis Freitag von 09:30 bis 16:00 Uhr New Yorker Zeit. Nach einem vollständigen Paket folgt die nächste Abfrage nach acht Sekunden. Nach Fehlern beträgt die Pause 25 Sekunden. Bei einer Bandverletzung, einem veralteten Live-Paket oder einem Verbindungsfehler aktualisiert die App den Fenstertitel und fordert bei fehlendem Fokus Aufmerksamkeit über macOS an.
-- **Kurse laden** prüft auch den IB-Kalender. Neue Quotes aktualisieren weder Tageshistorien noch Auswahl oder Betas. Bei einem mehr als 24 Stunden alten Scan warnt die App bei der Neubewertung vor der alten Auswahl. Ein Vollscan erneuert die Grundlagen.
-- Klicke auf **Faktor-Vega** in der Übersicht oder der Kopfzeile. Der **Vega-Monitor** zeigt das Band in USD, bis zu 60 vollständige Live-Messungen und drei mögliche Anpassungen. **Spreadkosten** sucht die günstigste gefundene Rückkehr ins Band, **Halbes Band** lässt einen zusätzlichen Puffer, **Zielgewichte** berechnet die Mengen neu. **Modell anpassen** prüft die angezeigte Änderung nochmals mit Live-Daten. Die Stückzahlen ändern sich nur durch eine bestätigte Modelländerung. Rote Punkte zeigen Überschreitungen, Unterbrechungen trennen die Linie. Preis- und IV-Bewegungen zwischen den Messzeitpunkten können das Band jederzeit verletzen.
-- Für einen neuen Intraday-Scan bewertet die App den ausgewählten Korb in einem gemeinsamen Paket. Falls sich durch neue Spreads und OI ein Titel ändert, folgt ein vollständiges weiteres Paket. Bei instabiler Auswahl wird der neue Korb verworfen. Eine fehlgeschlagene oder abgebrochene Abfrage ändert den aktiven Entwurf nicht.
-- **Vega-Monitor → Protokoll** zählt gültige Messungen innerhalb und außerhalb des Bands, den größten Faktorrest, Paketversatz, Lücken und Erholungen. **Protokoll-CSV** oder ⌘E im Dialog exportiert bis zu 8.192 Einträge. Nur vollständige Pakete gehen in die Bandquote ein. Die Quote ist kein Zeitanteil. Exportiere den Verlauf vor einem Modellwechsel, vor dem ersten Abruf des nächsten Handelstags oder vor dem Beenden, wenn du ihn behalten möchtest.
-
-## Aktienliste und lokale Daten
-
-Die [Vorgabe](./universe.txt) umfasst 80 manuell ausgewählte S&P-500-Titel aus elf Sektoren. Die Optimierung gilt für diese Liste. Die App prüft die Instrumente und Kurse bei IB. Die laufende Indexmitgliedschaft und die offiziellen Indexgewichte sind nicht Teil der Prüfung.
-
-Unter **IB-Daten → Aktienliste** kannst du bis zu 505 eindeutige Titel als UTF-8-Text laden oder einfügen. Für ein Kürzel pro Zeile liefert IB die Branchen über `ContractDetails.industry`. Für eigene Sektorgruppen steht pro Zeile zunächst der Sektorname, danach die Symbole mit Leerzeichen. Verwende ein einheitliches Format. `BRK.B` und `BF.B` werden auf die IB-Optionsklassen `BRKB` und `BFB` abgebildet. SPX wird automatisch ergänzt. Große Listen verlängern die Scanzeit.
-
-Die Aktienliste versteht auch US-Aktien im [IBKR-Tickerformat](https://www.ibkrguides.com/traderworkstation/import-tickers-from-a-file.htm) mit Zeilen wie `SYM,AAPL,SMART` oder `DES,AAPL,STK,SMART,,,,`. Der Export **TWS-Liste** enthält pro Option `CON,ConID,SMART`. Diese Datei dient dem Import von Instrumenten in TWS und enthält weder Stückzahlen noch Orderanweisungen.
-
-**Datenpfad kopieren** liefert den verwendeten Ordner. Die Finder-App speichert unter `~/Library/Application Support/Dispersion SPX/local/`. Beim Start direkt aus Cargo gilt `local/` im Arbeitsverzeichnis. Die Datei `latest.json` enthält die Aufnahme und das festgelegte Modell. Sie wird vollständig ersetzt, nachdem die neue Datei geschrieben und synchronisiert wurde. Die Datei `universe.txt` überschreibt die Standardliste beim nächsten Scan. Beim Teilen des Projekts die lokalen Daten und Bildschirmaufnahmen privat halten.
-
-## Build und Prüfung
-
-Für die Entwicklung wurden Rust 1.95 und Cargo verwendet. Der Build benötigt ein macOS-System mit Apple Silicon.
+## Prüfen
 
 ```sh
-cargo build --release --locked
-cargo run --release --locked --example package_macos
 cargo test --release --locked --all-targets
 cargo clippy --release --locked --all-features --all-targets -- -D warnings
 ```
 
-Die folgende lokale Gegenrechnung liest nur die gespeicherten Werte und sendet keine IB-Anfrage.
+Unabhängige Nachrechnung eines Scans in Python, mit neun absichtlich eingebauten Fehlern als Gegenprobe:
 
 ```sh
-cargo run --release --locked --example audit -- "$HOME/Library/Application Support/Dispersion SPX/local/latest.json"
+export DISPERSION_HOME=/pfad/zum/datenordner
+cargo run --release --locked --example export -- local/latest.json
+python3 -I scripts/audit.py "$DISPERSION_HOME/local/audit.json" --selftest
 ```
 
-Der Paketbau erzeugt eine Finder-App, das ZIP mit Anleitung und eine SHA-256-Datei in `release/`. Das QA-Feature ist in der ausgelieferten App deaktiviert. Die [Testdokumentation](./docs/Pruefung.md) enthält den Feldvergleich, den Erststart an TWS, den nativen Bedienungstest und die noch ausstehende Intraday-Abnahme. Die [IB-Client-Auswahl](./docs/IB-Vergleich.md) begründet die Entscheidung für rust-ibapi.
+Abnahme im laufenden Handel, nur lesend, Ergebnisse unter `local/acceptance/`:
 
-| Einstellung | Verhalten |
+```sh
+cargo run --release --locked --example acceptance -- check       # Modell und Start-Hedge festlegen, prüfen
+cargo run --release --locked --example acceptance -- reprice     # IB rechnet sieben Schocks nach
+cargo run --release --locked --example acceptance -- monitor 60  # 60 Minuten Überwachung
+```
+
+`tests/readonly.rs` durchsucht den gesamten Quelltext nach Order-, Konto-, Positions- und Ausführungsaufrufen.
+
+## Einstellungen
+
+| Einstellung | Wirkung |
 |---|---|
-| `IB_PORT` | Letzte Verbindung oder 7496. Zulässig sind 7496 und 7497 für TWS sowie 4001 und 4002 für Gateway. Mit abweichendem Port öffnet sich ein bestehender Korb im Archiv. Ein vollständiger Scan mit Übernahme ist für den Wechsel erforderlich. |
-| `DISPERSION_HOME` | Optionales Stammverzeichnis für einen separaten Datenbestand mit eigenem Unterordner `local/`. |
-| `--offline` | Öffnet die native App mit gespeicherten Daten und ohne IB-Zugriff. Beispiel `./target/release/dispersion --offline`. |
-| Client-IDs | 19613 für Scans, 19614 für Überwachung, 19615 für Neubewertung, 19616 für ein neues Modell, 19617 für Termine, 19620 für **Kurse laden**. Die getrennten Entwicklertests verwenden 19618 und 19619. |
+| `IB_PORT` | 7496 oder 7497 (TWS), 4001 oder 4002 (Gateway). Standard ist die letzte Verbindung oder 7496. |
+| `DISPERSION_HOME` | eigenes Stammverzeichnis mit Unterordner `local/` |
+| `--offline` | keine IB-Verbindung |
+| Client-IDs | 19613 Scan, 19614 Überwachung, 19615 Neubewertung, 19616 neuer Korb, 19617 Verfälle und OI, 19620 Kurse laden, 19621 und 19622 Abnahme, 19618 Scanner-Probe |
 
-## Wenn eine Abfrage scheitert
+Der Ordner `local/` enthält Marktdaten und Eingangsdateien. Er ist von Git ausgeschlossen und sollte privat bleiben.
 
-Prüfe zuerst den lokalen Socket-Port und die Anmeldung in TWS oder IB Gateway. Fehlende Modell-Greeks oder OI können mit den Berechtigungen oder belegten Marktdatenlinien zusammenhängen. Details stehen unter **IB-Daten**. Wenn zu wenige Aktien die Grenzen einhalten, prüfe einen anderen gemeinsamen Verfall. Die App erfindet keine Ersatzkurse und hebt keine Limits eigenständig auf.
+## Lizenz
+
+Wahlweise [MIT](./LICENSE-MIT) oder [Apache-2.0](./LICENSE-APACHE).
