@@ -276,7 +276,7 @@ async fn reprice(path: Option<String>) -> Result<bool> {
     let snap = load(path)?;
     let holdings = pinned()?;
     let settings = Settings::default();
-    let feed = Feed::connect(snap.port, 19616).await?;
+    let feed = Feed::connect(snap.port, 19621).await?;
     let result = async {
         let pairs = feed.monitor(selected(&snap, &holdings)).await?;
         let r = analyze(&snap, &settings, Some(&pairs), Some(&holdings))?;
@@ -334,7 +334,7 @@ async fn monitor(path: Option<String>, minutes: u64) -> Result<bool> {
     while Utc::now().timestamp() < end {
         let t0 = Instant::now();
         if feed.is_none() {
-            feed = Feed::connect(snap.port, 19617).await.ok();
+            feed = Feed::connect(snap.port, 19622).await.ok();
         }
         let at = Utc::now().timestamp();
         let result = match &feed {
