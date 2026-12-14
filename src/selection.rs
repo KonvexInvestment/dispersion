@@ -198,11 +198,11 @@ fn liquid(p: &Pair, s: &Settings) -> Option<String> {
         return Some(format!("OI {} unter {}", p.oi(), s.required_oi(&p.symbol)));
     }
     if p.spread() * 100. > s.max_spread {
-        return Some(format!("Spread {:.1} % zu breit", p.spread() * 100.));
+        return Some(format!("Spread {:.1} % zu breit", p.spread() * 100.).replace('.', ","));
     }
     let delta = p.call.delta + p.put.delta;
     if delta.abs() > crate::admission::MAX_STRADDLE_DELTA {
-        return Some(format!("Straddle-Delta {delta:+.3} außerhalb ±0,10"));
+        return Some(format!("Straddle-Delta {delta:+.3}").replace('.', ",") + " außerhalb ±0,10");
     }
     None
 }

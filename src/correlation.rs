@@ -196,9 +196,9 @@ impl Correlation {
             None => conflict = Some("Nenner der impliziten Korrelation ≤ 0".into()),
             Some(r) if !(lower..=1.).contains(&r) => {
                 conflict = Some(format!(
-                    "Implizite Korrelation {:.1} % außerhalb [{:.1} %, 100 %]",
-                    100. * r,
-                    100. * lower
+                    "Implizite Korrelation {} % außerhalb [{} %, 100 %]",
+                    de(100. * r, 1),
+                    de(100. * lower, 1)
                 ))
             }
             _ => {}
@@ -290,6 +290,11 @@ impl Correlation {
             .collect::<Option<Vec<f64>>>()
             .map(|v| v.into_iter().fold(f64::MIN, f64::max))
     }
+}
+
+/// Number with a German decimal comma.
+fn de(x: f64, places: usize) -> String {
+    format!("{x:.places$}").replace('.', ",")
 }
 
 /// One basket position for the break-even: signed vega in $ per vol point,
@@ -400,9 +405,9 @@ pub fn signal(
     let high = break_even(c, index_vega, basket, costs, 2. - STRESS);
     if c.coverage < MIN_COVERAGE {
         blockers.push(format!(
-            "Abdeckung {:.1} % der Top-50-Gewichte unter {:.0} %",
-            100. * c.coverage,
-            100. * MIN_COVERAGE
+            "Abdeckung {} % der Top-50-Gewichte unter {} %",
+            de(100. * c.coverage, 1),
+            de(100. * MIN_COVERAGE, 0)
         ));
     }
     for p in basket {
@@ -416,8 +421,8 @@ pub fn signal(
     match base.rho {
         None => blockers.push("Modellkonflikt: B ≤ 0 oder Index-Vega nicht negativ".into()),
         Some(r) if r > 1. => blockers.push(format!(
-            "Modellkonflikt: Break-even {:.1} % über 100 %",
-            100. * r
+            "Modellkonflikt: Break-even {} % über 100 %",
+            de(100. * r, 1)
         )),
         _ => {}
     }
@@ -436,17 +441,17 @@ pub fn signal(
         let pnl = low.pnl_at_forecast.unwrap_or(f64::MIN);
         if rho < c.lower {
             reasons.push(format!(
-                "Break-even {:.1} % unter der Untergrenze {:.1} %: selbst minimale Korrelation reicht nicht",
-                100. * rho,
-                100. * c.lower
+                "Break-even {} % unter der Untergrenze {} %: selbst minimale Korrelation reicht nicht",
+                de(100. * rho, 1),
+                de(100. * c.lower, 1)
             ));
             State::NoEntry
         } else if gap >= MARGIN - EPS && pnl >= 0. {
             reasons.push(format!(
-                "Break-even {:.1} % liegt {:.1} Pkt. über ρ_f {:.1} %",
-                100. * rho,
-                100. * gap,
-                100. * f
+                "Break-even {} % liegt {} Pkt. über ρ_f {} %",
+                de(100. * rho, 1),
+                de(100. * gap, 1),
+                de(100. * f, 1)
             ));
             reasons.push(format!(
                 "Erwarteter Ertrag bei ρ_f und realisierter Vola 0,9·σ: {pnl:+.0} $"
@@ -455,9 +460,9 @@ pub fn signal(
         } else if gap >= -EPS {
             if gap < MARGIN - EPS {
                 reasons.push(format!(
-                    "Abstand {:.1} Pkt. unter {:.0} Pkt.",
-                    100. * gap,
-                    100. * MARGIN
+                    "Abstand {} Pkt. unter {} Pkt.",
+                    de(100. * gap, 1),
+                    de(100. * MARGIN, 0)
                 ));
             }
             if pnl < 0. {
@@ -468,9 +473,9 @@ pub fn signal(
             State::Borderline
         } else {
             reasons.push(format!(
-                "Break-even {:.1} % unter ρ_f {:.1} %",
-                100. * rho,
-                100. * f
+                "Break-even {} % unter ρ_f {} %",
+                de(100. * rho, 1),
+                de(100. * f, 1)
             ));
             State::NoEntry
         }

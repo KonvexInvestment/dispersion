@@ -505,6 +505,12 @@ pub fn hedge(book: &Book, capture: Option<&crate::capture::Capture>, index: Inde
                 (IndexHedge::Mes, Some(c)) if c.mes.is_some() => {
                     let m = c.mes.as_ref().unwrap();
                     let n = -(delta / m.multiplier).round() as i64;
+                    let rest = (delta + n as f64 * m.multiplier) * spot * 0.01;
+                    note = Some(format!(
+                        "1 MES entspricht {:.0} $ je 1 % SPX; der Index-Rest von {:+.0} $ ist mit ganzen MES nicht kleiner zu machen",
+                        m.multiplier * spot * 0.01,
+                        rest
+                    ));
                     (format!("MES {}", m.local), n, n as f64 * m.multiplier)
                 }
                 (IndexHedge::Spy, Some(c)) if c.spy.is_some() => {

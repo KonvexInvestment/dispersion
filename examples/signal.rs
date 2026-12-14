@@ -99,9 +99,16 @@ fn main() -> anyhow::Result<()> {
         println!("Kein Signal: {m}");
     }
     println!(
-        "Buch: Vega-Rest {:+.0} $ ({:+.2} %), Theta {:+.0} $/Tag, Delta vor Hedge {:+.0} $/1 %, nach Hedge {:+.0} $/1 %",
-        r.book.residual, r.book.pct, r.book.theta, r.hedge.before, r.hedge.after
+        "Buch: Vega-Rest {:+.0} $ ({:+.2} %), Theta {:+.0} $/Tag",
+        r.book.residual, r.book.pct, r.book.theta
     );
+    println!(
+        "Delta bei 1 % Gleichlauf aller Werte: ohne Hedge {:+.0} $, mit Einzelhedge {:+.0} $",
+        r.hedge.before, r.hedge.after
+    );
+    if let Some(n) = &r.hedge.note {
+        println!("  · {n}");
+    }
     println!(
         "Kosten: Spreads {:.0} $, Hedge {:.0} $ über {} Handelstage",
         r.costs.spreads, r.costs.hedge, r.costs.days
