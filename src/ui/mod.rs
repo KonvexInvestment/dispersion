@@ -242,11 +242,11 @@ impl Dashboard {
         }
         if let Some(report) = &s.report {
             let drift = report.book.pct.abs() > s.plan.tolerance;
-            let title = format!("Faktor-Vega   {} %", signed(report.book.pct, 2));
+            let title = format!("Vega-Rest   {} %", signed(report.book.pct, 2));
             let w = width(p, &title, med(13.)) + 26.;
             if edge - w > x - 10. {
                 let area = rect(edge - w, y - 15., w, 30.);
-                let info = hit(ui, area, "Status Faktor-Vega");
+                let info = hit(ui, area, "Status Vega-Rest");
                 let col = if drift {
                     RED
                 } else if mode == Mode::Live {

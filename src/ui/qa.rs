@@ -62,7 +62,7 @@ impl Driver {
         use Action::*;
         let profile = env::var("DISPERSION_QA").unwrap_or_default();
         let mut steps=match profile.as_str(){
-            "journal"=>vec![Click("Kennzahl Faktor-Vega / Pkt."),Click("Protokoll"),Shot("journal-empty"),Close,Replay,Click("Kennzahl Faktor-Vega / Pkt."),Click("Protokoll"),CheckJournal,Shot("journal"),Close,Click("IB-Daten"),Scroll(655.),Shot("journal-link"),Click("Sitzungsprotokoll"),CheckJournal,Shot("journal-data"),Close],
+            "journal"=>vec![Click("Kennzahl Vega-Rest / Pkt."),Click("Protokoll"),Shot("journal-empty"),Close,Replay,Click("Kennzahl Vega-Rest / Pkt."),Click("Protokoll"),CheckJournal,Shot("journal"),Close,Click("IB-Daten"),Scroll(655.),Shot("journal-link"),Click("Sitzungsprotokoll"),CheckJournal,Shot("journal-data"),Close],
             "watchlist"=>vec![Verify(10),Scroll(610.),Click("TWS-Liste"),Shot("watchlist"),Close],
             "review"=>vec![Verify(10),StageScan,Wait,AssertStage(true,false),Shot("notice"),Click("Hinweis Vergleichen"),Shot("preview"),Click("Scan verwerfen"),AssertStage(false,false),StageScan,Wait,Click("Hinweis Vergleichen"),Click("Scan übernehmen"),Wait,Verify(10),AssertStage(false,true),Shot("adopted")],
             "pnl"|"pnl15"=>vec![Click("P&L"),CheckPnl,Shot("reference"),SimulatePnl,CheckPnl,Shot("pnl"),Scroll(520.),Click("Beiträge-IB-Greeks"),Shot("pnl-greeks"),Click("P&L SPXW"),Shot("pnl-detail"),Close],
@@ -70,8 +70,8 @@ impl Driver {
             "disconnect"=>vec![Verify(10),Click("Kurse laden"),Wait,CheckDisconnect,Shot("disconnected"),Click("IB-Daten"),Shot("unavailable")],
             "fixed"=>vec![Verify(10),Click("Kurse laden"),Shot("collect"),Wait,CheckFixed,Shot("checked"),Click("IB-Daten"),Scroll(630.),Shot("verified")],
             "fixed15"=>vec![Verify(15),Click("Kurse laden"),Wait,CheckFixed,Shot("fifteen")],
-            "monitor"=>vec![Verify(10),Click("Kennzahl Faktor-Vega / Pkt."),Shot("monitor"),Click("Grenzwerte"),Shot("monitor-limits"),Close,Click("Status Faktor-Vega"),Click("Vega-Modell"),Shot("explanation"),Close],
-            "replay"=>vec![Verify(10),Replay,Click("Status Faktor-Vega"),Shot("replay"),Click("Vega-Anpassung-Halbes Band"),Shot("buffer"),Click("Vega-Anpassung-Zielgewichte"),Shot("retarget"),Close,Shot("drift")],
+            "monitor"=>vec![Verify(10),Click("Kennzahl Vega-Rest / Pkt."),Shot("monitor"),Click("Grenzwerte"),Shot("monitor-limits"),Close,Click("Status Vega-Rest"),Click("Vega-Modell"),Shot("explanation"),Close],
+            "replay"=>vec![Verify(10),Replay,Click("Status Vega-Rest"),Shot("replay"),Click("Vega-Anpassung-Halbes Band"),Shot("buffer"),Click("Vega-Anpassung-Zielgewichte"),Shot("retarget"),Close,Shot("drift")],
             "list"=>vec![Click("IB-Daten"),Click("Eingangsdaten"),Shot("inputs"),Close],
             "list-scan"=>vec![Click("IB-Scan"),Click("Scan starten"),Shot("list-scanning"),Wait,Click("Hinweis Vergleichen"),Shot("list-review"),Click("Scan übernehmen"),Wait,Verify(10),Shot("list-complete"),Click("Korbwahl"),Shot("list-selection")],
             "cancel"=>vec![Verify(10),Click("IB-Scan"),Click("Scan starten"),Click("Abbrechen"),Wait,CheckFailure,Shot("cancelled")],

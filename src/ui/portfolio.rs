@@ -38,8 +38,14 @@ fn value(r: &Row, group: usize, index: usize) -> f64 {
         5 => r.iv,
         6..=10 => {
             (match group {
-                0 => [r.oi as f64, r.beta.level, r.raw, r.factor, r.weight],
-                1 => [r.delta1, r.gamma1, r.theta, r.stress, r.premium],
+                0 => [
+                    r.oi as f64,
+                    r.call.delta + r.put.delta,
+                    r.raw,
+                    -r.delta1,
+                    r.weight,
+                ],
+                1 => [r.delta1, r.gamma1, r.theta, r.factor, r.premium],
                 _ => [
                     r.spread,
                     r.cap as f64,
@@ -72,6 +78,7 @@ impl Dashboard {
     }
 
     fn positions(&mut self, ui: &mut Ui, s: &State, r: &Report) {
+        let report = r;
         let rows = &r.book.rows;
         let h = 40.;
         let q = region(ui, 92. + rows.len() as f32 * h + 45.);
@@ -81,7 +88,7 @@ impl Dashboard {
             ui,
             q,
             "Modellpositionen",
-            "Je Zeile ein Straddle aus Call und Put. Mit einem Klick öffnest du die IB-Werte und Kontraktkennungen beider Seiten.",
+            "Je Zeile ein Straddle aus Call und Put, Stückzahl × 100. Hedge: Aktien je Titel in Stück, der Index in MES oder SPY, gerundet auf ganze Einheiten. Mit einem Klick öffnest du die IB-Werte und Kontraktkennungen beider Seiten.",
         );
         let lots = rows.iter().map(|x| i64::from(x.qty.abs())).sum::<i64>();
         pill(
@@ -122,8 +129,8 @@ impl Dashboard {
         }
         let mut cols = vec!["Basiswert", "Seite", "Anzahl", "Kurs", "Strike", "IV"];
         cols.extend(match group {
-            0 => ["Min. OI", "IV-β", "Vega", "Faktor-Vega", "Gewicht"],
-            1 => ["Δ 1 %", "Γ 1 %", "Theta / T", "Stress-Vega", "Prämie"],
+            0 => ["Min. OI", "Straddle-Δ", "Vega", "Hedge", "Gewicht"],
+            1 => ["Δ 1 % vor Hedge", "Γ 1 %", "Theta / T", "Faktor-Vega", "Prämie"],
             _ => ["Spread", "Limit", "Ziel", "Ist", "Abweichung"],
         });
         let sizes = [
@@ -235,9 +242,32 @@ impl Dashboard {
                         },
                         false,
                     );
-                    cell(p, c[7], num(r.beta.level, 2), BODY, false);
+                    let sd = r.call.delta + r.put.delta;
+                    cell(
+                        p,
+                        c[7],
+                        signed(sd, 3),
+                        if sd.abs() > dispersion::admission::MAX_STRADDLE_DELTA {
+                            RED
+                        } else {
+                            BODY
+                        },
+                        false,
+                    );
                     cell(p, c[8], cash(r.raw, 0), BODY, false);
-                    cell(p, c[9], cash(r.factor, 0), tonality(r.factor), false);
+                    match report.hedge.lines.get(k) {
+                        Some(h) if k > 0 => {
+                            cell(p, c[9], format!("{} Stk.", signed(h.units as f64, 0)), BODY, false)
+                        }
+                        Some(h) => cell(
+                            p,
+                            c[9],
+                            format!("{} {}", signed(h.units as f64, 0), h.instrument),
+                            BODY,
+                            false,
+                        ),
+                        None => cell(p, c[9], "–", DIM, false),
+                    }
                     if k > 0 {
                         if c[10].width() > 97. {
                             let a = rect(c[10].left() + 14., y - 2., c[10].width() - 78., 4.);
@@ -313,12 +343,18 @@ impl Dashboard {
             q.left() + PAD,
             q.bottom() - 22.,
             format!(
-                "Stückzahlen vom {} Uhr   ·   Je Call und Put × 100   ·   USD",
-                when(s.fixed)
+                "Stückzahlen vom {} Uhr   ·   Delta bei 1 % Gleichlauf: ohne Hedge {}, mit Hedge {}",
+                when(s.fixed),
+                cash(report.hedge.before, 0),
+                cash(report.hedge.after, 0)
             ),
             font(12.5),
             MUTED,
         );
+        if let Some(n) = &report.hedge.note {
+            let i = hit(ui, rect(q.left() + PAD, q.bottom() - 34., 700., 24.), "Hinweis Hedge");
+            i.on_hover_text(n.as_str());
+        }
         if button(
             ui,
             rect(q.right() - 179., q.bottom() - 38., 172., 31.),
@@ -400,12 +436,11 @@ impl Dashboard {
                 2
             }
         };
+        // Index-weight order within: basket, alternatives, filtered.
         names.sort_by(|(x, a), (y, b)| {
-            key(*a, &x.reason).cmp(&key(*b, &y.reason)).then_with(|| {
-                y.tracking
-                    .unwrap_or(-2.)
-                    .total_cmp(&x.tracking.unwrap_or(-2.))
-            })
+            key(*a, &x.reason)
+                .cmp(&key(*b, &y.reason))
+                .then_with(|| y.weight.total_cmp(&x.weight))
         });
         let h = 38.;
         let q = region(ui, 92. + names.len().max(1) as f32 * h + 43.);
@@ -480,8 +515,8 @@ impl Dashboard {
             "Strike",
             "Min. OI",
             "Spread",
-            "Kurs-ρ",
-            "IV-β",
+            "Gewicht",
+            "Straddle-Δ",
             "Auswahl",
             "Anpassung",
         ]
@@ -533,7 +568,11 @@ impl Dashboard {
                 p,
                 c[3],
                 num(x.oi as f64, 0),
-                if x.oi < s.plan.min_oi { AMBER } else { BODY },
+                if x.oi < s.plan.required_oi(&x.symbol) {
+                    AMBER
+                } else {
+                    BODY
+                },
                 false,
             );
             cell(
@@ -547,18 +586,16 @@ impl Dashboard {
                 },
                 false,
             );
-            cell(
-                p,
-                c[5],
-                x.tracking.map_or("–".into(), |v| num(v, 3)),
-                BODY,
-                false,
-            );
+            cell(p, c[5], percent(x.weight, 2), BODY, false);
             cell(
                 p,
                 c[6],
-                x.beta.as_ref().map_or("–".into(), |v| num(v.level, 2)),
-                BODY,
+                signed(x.delta, 3),
+                if x.delta.abs() > dispersion::admission::MAX_STRADDLE_DELTA {
+                    AMBER
+                } else {
+                    BODY
+                },
                 false,
             );
             if inside.is_some() {
@@ -595,7 +632,7 @@ impl Dashboard {
             p,
             q.left() + PAD,
             q.bottom() - 21.,
-            "Werte beim Scan   ·   Kurs-ρ zum SPX über 100 Tage   ·   Änderungen berechnen den gesamten Modellkorb neu.",
+            "Werte beim Scan   ·   Gewicht im SPY   ·   Der Korb nimmt die größten Werte, die alle Filter bestehen   ·   Änderungen berechnen den Korb neu.",
             font(12.5),
             MUTED,
         );
