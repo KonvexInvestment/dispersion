@@ -15,6 +15,7 @@ pub mod pnl;
 pub mod quality;
 pub mod report;
 pub mod risk;
+pub mod scenario;
 pub mod selection;
 pub mod shock;
 pub mod turnover;

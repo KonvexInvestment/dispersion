@@ -29,20 +29,25 @@ fn happy_path_units_rounding_and_long_signs() {
         assert!(r.book.pct.abs() < s.tolerance);
         assert!((r.book.raw - r.book.residual).abs() < 1e-7);
         assert!((r.book.rows.iter().map(|x| x.weight).sum::<f64>() - 1.).abs() < 1e-10);
-        assert_eq!(r.risk.grid[4][4], 0.);
-        for (i, row) in r.risk.grid.iter().enumerate() {
-            for (j, value) in row.iter().enumerate() {
-                let expected = value - r.book.delta1 * r.risk.spots[j];
-                assert!((r.risk.hedged[i][j] - expected).abs() < 1e-8);
+        // Zero shock is zero in every smile mode; the hedged rows add the
+        // rounded hedge's spot P&L.
+        let model = dispersion::scenario::Model::build(&r.book, None, &r.hedge, r.risk.days / 365.);
+        for g in &r.risk.grids {
+            assert_eq!(g.rows[4].options[4], 0.);
+            for row in &g.rows {
+                for (j, value) in row.options.iter().enumerate() {
+                    let expected = value + model.hedge_change(r.risk.spots[j] / 100.);
+                    assert!((row.hedged[j] - expected).abs() < 1e-8);
+                }
             }
         }
         for case in &r.risk.scenarios {
             if case.name.starts_with("SPX +10 %") {
-                assert_eq!(case.basket_hedge, 0.);
-                assert!((case.index_hedge + 10. * r.book.rows[0].delta1).abs() < 1e-8);
+                assert_eq!(case.parts.stocks_hedge, 0.);
+                assert_eq!(case.parts.stocks, 0.);
             }
             if case.name.starts_with("Alle IV") {
-                assert_eq!(case.index_hedge + case.basket_hedge, 0.);
+                assert_eq!(case.parts.index_hedge + case.parts.stocks_hedge, 0.);
             }
         }
         assert!(r.diag.tracking > 0.95);
@@ -51,11 +56,11 @@ fn happy_path_units_rounding_and_long_signs() {
             r.risk
                 .scenarios
                 .iter()
-                .all(|z| (z.index + z.basket - z.pnl).abs() < 1e-8)
+                .all(|z| (z.parts.index + z.parts.stocks - z.parts.options()).abs() < 1e-8)
         );
         assert!(r.book.rows[0].qty < 0 && r.book.rows[1..].iter().all(|x| x.qty > 0));
         for u in &r.risk.scenarios {
-            assert!((u.pnl - u.after_cost - 2. * r.book.crossing).abs() < 1e-7);
+            assert!((u.parts.options() - u.after_cost - 2. * r.book.crossing).abs() < 1e-7);
         }
     }
 }

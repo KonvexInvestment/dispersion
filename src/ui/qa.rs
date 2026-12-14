@@ -93,6 +93,7 @@ impl Driver {
                 Click("Positionen-Ziel / Ist"),Shot("targets"),Detail,Shot("detail"),Close,Reset,Click("Strategie"),Shot("strategy"),Close,Click("IB-Scan"),Shot("scan"),Close],
             "quick"=>vec![Shot("overview"),Click("Risiko"),Shot("risk"),Click("Korbwahl"),Shot("selection"),Click("IB-Daten"),Shot("data"),Click("P&L"),Shot("pnl")],
             "one"=>vec![Shot("overview")],
+            "risk"=>vec![Click("Risiko"),Shot("risk"),Click("Smile-Modus-Sticky Moneyness"),Shot("risk-moneyness"),Click("Smile-Modus-Skew-Versteilung"),Click("Raster-Mit Hedge"),Shot("risk-skew-hedged"),Scroll(700.),Shot("risk-grid"),Scroll(1300.),Shot("risk-buckets"),Scroll(2200.),Shot("risk-stress")],
             _=>vec![],
         };
         let idle = steps.is_empty();

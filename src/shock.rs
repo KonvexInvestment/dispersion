@@ -4,6 +4,7 @@ use crate::{
     hedge::{Book, Row},
     ib::{Feed, exact_option},
     market::MULT,
+    scenario::Model,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{NaiveDate, Utc};
@@ -27,6 +28,26 @@ impl Shock {
         Ok(())
     }
 }
+/// Acceptance limits for the model against IB: the larger of 2 % of IB's
+/// change and an absolute floor in USD.
+pub const SHARE: f64 = 0.02;
+pub const LEG_FLOOR: f64 = 5.;
+pub const SIDE_FLOOR: f64 = 25.;
+pub const NET_FLOOR: f64 = 50.;
+
+pub fn within(ours: f64, ib: f64, floor: f64) -> bool {
+    (ours - ib).abs() <= (SHARE * ib.abs()).max(floor)
+}
+
+/// IB's and the own model's value change of one leg for identical inputs.
+#[derive(Debug, Clone, Serialize)]
+pub struct LegCheck {
+    pub symbol: String,
+    pub call: bool,
+    pub ib: f64,
+    pub ours: f64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Response {
     pub shock: Shock,
@@ -45,6 +66,30 @@ pub struct Response {
     pub before_pct: f64,
     pub after_pct: Option<f64>,
     pub finished: i64,
+    /// Own Black-76 model on the same leg inputs.
+    pub checks: Vec<LegCheck>,
+    pub ours_index: f64,
+    pub ours_stocks: f64,
+}
+
+impl Response {
+    pub fn legs_within(&self) -> usize {
+        self.checks.iter().filter(|c| within(c.ours, c.ib, LEG_FLOOR)).count()
+    }
+    pub fn worst_leg(&self) -> Option<&LegCheck> {
+        self.checks
+            .iter()
+            .max_by(|a, b| (a.ours - a.ib).abs().total_cmp(&(b.ours - b.ib).abs()))
+    }
+    pub fn sides_within(&self) -> bool {
+        within(self.ours_index, self.index, SIDE_FLOOR) && within(self.ours_stocks, self.stocks, SIDE_FLOOR)
+    }
+    pub fn net_within(&self) -> bool {
+        within(self.ours_index + self.ours_stocks, self.pnl, NET_FLOOR)
+    }
+    pub fn passed(&self) -> bool {
+        self.legs_within() == self.checks.len() && self.sides_within() && self.net_within()
+    }
 }
 #[derive(Debug)]
 struct Contribution {
@@ -54,6 +99,7 @@ struct Contribution {
     spot_only: f64,
     iv_only: f64,
     linear: f64,
+    ours: f64,
 }
 fn get_values(comp: OptionComputation) -> Result<(f64, f64)> {
     let v = comp.vega.context("Kein IB-Vega")?;
@@ -70,6 +116,7 @@ async fn one(
     day: NaiveDate,
     right: OptionRight,
     s: Shock,
+    model: &Model,
 ) -> Result<Contribution> {
     let l = if right == OptionRight::Call {
         &r.call
@@ -103,7 +150,18 @@ async fn one(
         (get_values(spot_move)?.0, get_values(vol_move)?.0)
     };
     let factor = MULT * r.qty as f64;
+    let ours = model
+        .leg_change(
+            &r.symbol,
+            right == OptionRight::Call,
+            l.spot,
+            l.iv,
+            s.spot / 100.,
+            dv,
+        )
+        .context("Leg fehlt im eigenen Modell")?;
     Ok(Contribution {
+        ours,
         pnl: factor * (v1 - v0),
         before: factor * g0,
         after: factor * g1,
@@ -118,13 +176,14 @@ impl Response {
         book: &Book,
         day: NaiveDate,
         shock: Shock,
+        model: &Model,
     ) -> Result<Self> {
         shock.validate()?;
         let mut jobs = stream::iter(book.rows.clone())
             .map(|r| async move {
                 let (c, p) = tokio::try_join!(
-                    one(feed, &r, day, OptionRight::Call, shock),
-                    one(feed, &r, day, OptionRight::Put, shock)
+                    one(feed, &r, day, OptionRight::Call, shock, model),
+                    one(feed, &r, day, OptionRight::Put, shock, model)
                 )
                 .with_context(|| r.symbol.clone())?;
                 Ok::<_, anyhow::Error>((r.symbol, [c, p]))
@@ -133,8 +192,22 @@ impl Response {
         let (mut index, mut stocks, mut before, mut after, mut a, mut b) = (0., 0., 0., 0., 0., 0.);
         let (mut spot_only, mut iv_only, mut linear) = (0., 0., 0.);
         let mut exposures = Vec::with_capacity(book.rows.len());
+        let (mut checks, mut ours_index, mut ours_stocks) = (vec![], 0., 0.);
         while let Some(row) = jobs.next().await {
             let (sym, [c, p]) = row?;
+            for (leg, call) in [(&c, true), (&p, false)] {
+                checks.push(LegCheck {
+                    symbol: sym.clone(),
+                    call,
+                    ib: leg.pnl,
+                    ours: leg.ours,
+                });
+            }
+            if sym == "SPX" {
+                ours_index += c.ours + p.ours;
+            } else {
+                ours_stocks += c.ours + p.ours;
+            }
             let pnl = c.pnl + p.pnl;
             let v0 = c.before + p.before;
             let v1 = c.after + p.after;
@@ -158,7 +231,7 @@ impl Response {
             index,
             stocks,
             pnl: index + stocks,
-            delta_hedge: -shock.spot * book.delta1,
+            delta_hedge: model.hedge_change(shock.spot / 100.),
             spot_only,
             iv_only,
             interaction: index + stocks - spot_only - iv_only,
@@ -170,6 +243,9 @@ impl Response {
             after_pct: (b > 0.01).then(|| after / b * 100.),
             legs: book.rows.len() * 2,
             finished: Utc::now().timestamp(),
+            checks,
+            ours_index,
+            ours_stocks,
         })
     }
 }

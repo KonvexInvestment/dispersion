@@ -2,7 +2,8 @@ use crate::{
     correlation::{self, CostLine, Correlation, Costs, Position, Signal},
     hedge::{Book, Hedge, Row, hedge, size},
     market::{Pair, Snapshot},
-    risk::{Diagnostics, Risk, diagnostics, scenarios},
+    risk::{Diagnostics, diagnostics},
+    scenario::Risk,
     selection::{Candidate, Fit, Settings, select, select_fixed},
 };
 use anyhow::{Context, Result, ensure};
@@ -208,7 +209,6 @@ fn evaluate(
         .with_timezone(&New_York)
         .date_naive();
     let days = time_left(snap.expiry, asof)?;
-    let risk = scenarios(&book, days, d.implied);
     let mut checks = vec![];
     let mut notes = vec![];
     if let Some(e) = adjustment_error {
@@ -305,6 +305,7 @@ fn evaluate(
     );
     let hedge = hedge(&book, capture, s.index_hedge);
     let corr = capture.and_then(|c| Correlation::compute(c, snap.expiry));
+    let risk = crate::scenario::analyze(&book, capture, &hedge, corr.as_ref(), days);
     let mut signal_missing = None;
     let signal = match (capture, &corr) {
         (Some(c), Some(k)) => {

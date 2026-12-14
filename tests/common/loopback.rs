@@ -467,14 +467,16 @@ async fn wire_repricing_attributes_the_interaction() -> Result<()> {
     use crate::shock::{Response, Shock};
     let snap = fixture();
     let plan = Settings::default();
-    let start_book = analyze(&snap, &plan, None, None)?.book;
+    let first = analyze(&snap, &plan, None, None)?;
+    let model = crate::scenario::Model::build(&first.book, None, &first.hedge, first.risk.days / 365.);
+    let start_book = first.book;
     let holdings = start_book.holdings();
     let (feed, mock) = start(&snap.pairs, false).await?;
     let shock = Shock {
         spot: 0.1,
         vol: 1.,
     };
-    let result = Response::calculate(&feed, &start_book, snap.expiry, shock).await;
+    let result = Response::calculate(&feed, &start_book, snap.expiry, shock, &model).await;
     feed.close().await;
     drop(feed);
     let seen = mock.join().unwrap()?;
@@ -483,7 +485,9 @@ async fn wire_repricing_attributes_the_interaction() -> Result<()> {
     assert_eq!(start_book.holdings(), holdings);
     assert!(response.after_pct.unwrap().abs() > plan.tolerance);
     assert!((response.iv_only - start_book.residual).abs() < 0.0001);
-    assert!((response.spot_only + response.delta_hedge).abs() < 0.0001);
+    assert!((response.spot_only - shock.spot * start_book.delta1).abs() < 0.0001);
+    assert!((response.delta_hedge - model.hedge_change(shock.spot / 100.)).abs() < 1e-9);
+    assert_eq!(response.checks.len(), 2 * start_book.rows.len());
     assert!(response.interaction.abs() > 0.01);
     assert!((response.interaction - response.nonlinear).abs() < 0.0001);
     Ok(())

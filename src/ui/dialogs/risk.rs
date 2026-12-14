@@ -25,7 +25,7 @@ impl Dashboard {
         );
         para(
             ui,
-            "IB bewertet jede Option zum Modellzeitpunkt im Ausgangszustand und mit isolierten sowie kombinierten Schocks. Die IV-Verschiebung gilt additiv für alle Legs, ohne Beta-Skalierung.",
+            "IB bewertet jede Option mit dem Kurs und der IB-Modell-IV jedes Legs im Ausgangszustand und nach dem Schock (calculateOptionPrice). Das eigene Modell (Black-76 auf dem Forward) rechnet mit denselben Eingaben; verglichen wird die Preisänderung je Leg, je Seite und netto. Grenzen: 2 % oder 5 $ je Leg, 25 $ je Seite, 50 $ netto. Die IV-Verschiebung gilt additiv für alle Legs.",
             MUTED,
         );
         if !enabled {
@@ -110,30 +110,58 @@ impl Dashboard {
             ),
         );
         let p = r.pnl + r.delta_hedge;
+        let gap = |ours: f64, ib: f64| format!("{}  ·  Abweichung {}", cash(ours, 2), cash(ours - ib, 2));
+        let ok = |pass: bool| if pass { MINT } else { RED };
         details(
             ui,
             &[
-                ("P&L SPXW", cash(r.index, 2), BODY),
-                ("P&L Aktien", cash(r.stocks, 2), BODY),
-                ("Gesamt vor Kosten", cash(r.pnl, 2), tonality(r.pnl)),
+                ("P&L SPXW · IB", cash(r.index, 2), BODY),
+                ("P&L Aktien · IB", cash(r.stocks, 2), BODY),
+                ("Gesamt vor Kosten · IB", cash(r.pnl, 2), tonality(r.pnl)),
+                (
+                    "Eigenes Modell SPXW",
+                    gap(r.ours_index, r.index),
+                    ok(dispersion::shock::within(r.ours_index, r.index, dispersion::shock::SIDE_FLOOR)),
+                ),
+                (
+                    "Eigenes Modell Aktien",
+                    gap(r.ours_stocks, r.stocks),
+                    ok(dispersion::shock::within(r.ours_stocks, r.stocks, dispersion::shock::SIDE_FLOOR)),
+                ),
+                (
+                    "Eigenes Modell gesamt",
+                    gap(r.ours_index + r.ours_stocks, r.pnl),
+                    ok(r.net_within()),
+                ),
+                (
+                    "Legs innerhalb 2 % oder 5 $",
+                    format!(
+                        "{} von {}{}",
+                        r.legs_within(),
+                        r.checks.len(),
+                        r.worst_leg().map_or(String::new(), |w| format!(
+                            "  ·  größte Abweichung {} {} {}",
+                            w.symbol,
+                            if w.call { "Call" } else { "Put" },
+                            cash(w.ours - w.ib, 2)
+                        ))
+                    ),
+                    ok(r.legs_within() == r.checks.len()),
+                ),
                 (
                     "Geschätzte Spreads · Hin- und Rückweg",
                     usd(2. * answer.crossing),
                     BODY,
                 ),
-                ("Statischer Delta-Ausgleich", cash(r.delta_hedge, 2), BODY),
+                ("Gerundeter Hedge aus dem Buch", cash(r.delta_hedge, 2), BODY),
+                ("Mit Hedge · vor Kosten", cash(p, 2), tonality(p)),
                 (
-                    "Mit Start-Delta neutral · vor Kosten",
-                    cash(p, 2),
-                    tonality(p),
-                ),
-                (
-                    "Faktor-Vega davor",
+                    "Vega-Rest davor",
                     format!("{}  ·  {} %", cash(r.before, 2), signed(r.before_pct, 2)),
                     TEXT,
                 ),
                 (
-                    "Faktor-Vega danach",
+                    "Vega-Rest danach",
                     format!("{}  ·  {}", cash(r.after, 2), after),
                     col,
                 ),

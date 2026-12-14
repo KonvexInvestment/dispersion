@@ -1140,9 +1140,15 @@ impl Engine {
         );
         let s = state.snap.context("Keine Daten")?;
         let r = state.report.context("Kein Korb")?;
+        let model = dispersion::scenario::Model::build(
+            &r.book,
+            s.capture.as_deref(),
+            &r.hedge,
+            r.risk.days / 365.,
+        );
         self.task("IB berechnet Optionspreise", Job::Reprice, 45, async move {
             let feed = Feed::connect(state.port, 19615).await?;
-            let result = ShockResult::calculate(&feed, &r.book, s.expiry, shock).await;
+            let result = ShockResult::calculate(&feed, &r.book, s.expiry, shock, &model).await;
             feed.close().await;
             Ok(Change::Reprice(Arc::new(Repriced {
                 result: result?,
