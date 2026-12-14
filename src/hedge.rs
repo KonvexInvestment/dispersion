@@ -477,6 +477,10 @@ pub struct HedgeLine {
     /// Remaining delta after the hedge, USD per 1 % move of the underlying.
     pub residual: f64,
     pub spot: f64,
+    /// Shares or index units per hedge unit at the current price.
+    pub per_unit: f64,
+    /// Quantity a fresh hedge would hold at the current deltas.
+    pub fresh: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -487,6 +491,17 @@ pub struct Hedge {
     /// Sum of the residuals, USD per 1 % parallel move.
     pub after: f64,
     pub note: Option<String>,
+    /// True when every quantity is the start hedge stored with the model.
+    pub held: bool,
+    /// Sum of the residuals a fresh hedge would leave now.
+    pub fresh_after: f64,
+}
+
+/// Hedge quantity fixed at model start, stored with the holding.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StartHedge {
+    pub instrument: String,
+    pub units: i64,
 }
 
 /// Delta hedge per underlying: stocks in shares, the index in MES contracts
@@ -497,9 +512,9 @@ pub fn hedge(book: &Book, capture: Option<&crate::capture::Capture>, index: Inde
     for r in &book.rows {
         let delta = r.qty as f64 * MULT * (r.call.delta + r.put.delta);
         let spot = r.spot;
-        let (instrument, units, hedged) = if r.symbol != "SPX" {
+        let (instrument, units, per_unit) = if r.symbol != "SPX" {
             let n = -delta.round() as i64;
-            (r.symbol.clone(), n, n as f64)
+            (r.symbol.clone(), n, 1.)
         } else {
             match (index, capture) {
                 (IndexHedge::Mes, Some(c)) if c.mes.is_some() => {
@@ -511,7 +526,7 @@ pub fn hedge(book: &Book, capture: Option<&crate::capture::Capture>, index: Inde
                         m.multiplier * spot * 0.01,
                         rest
                     ));
-                    (format!("MES {}", m.local), n, n as f64 * m.multiplier)
+                    (format!("MES {}", m.local), n, m.multiplier)
                 }
                 (IndexHedge::Spy, Some(c)) if c.spy.is_some() => {
                     let q = c.spy.as_ref().unwrap();
@@ -520,7 +535,7 @@ pub fn hedge(book: &Book, capture: Option<&crate::capture::Capture>, index: Inde
                     note = Some(format!(
                         "SPY-Hedge mit Kursverhältnis {ratio:.3}; Basis zwischen SPY und SPX bleibt offen"
                     ));
-                    ("SPY".into(), n, n as f64 / ratio)
+                    ("SPY".into(), n, 1. / ratio)
                 }
                 _ => {
                     note = Some("Kein Kurs für das Index-Hedgeinstrument im Scan".into());
@@ -533,14 +548,38 @@ pub fn hedge(book: &Book, capture: Option<&crate::capture::Capture>, index: Inde
             instrument,
             delta,
             units,
-            residual: (delta + hedged) * spot * 0.01,
+            residual: (delta + units as f64 * per_unit) * spot * 0.01,
             spot,
+            per_unit,
+            fresh: units,
         });
     }
+    let after = lines.iter().map(|l| l.residual).sum();
     Hedge {
         before: lines.iter().map(|l| l.delta * l.spot * 0.01).sum(),
-        after: lines.iter().map(|l| l.residual).sum(),
+        after,
         lines,
         note,
+        held: false,
+        fresh_after: after,
     }
+}
+
+/// Keeps the start hedge: quantities of the model start, residuals from the
+/// current deltas. A line whose instrument changed keeps the fresh quantity
+/// and the hedge does not count as held.
+pub fn hold(mut h: Hedge, start: &[(String, StartHedge)]) -> Hedge {
+    let mut all = !h.lines.is_empty();
+    for l in &mut h.lines {
+        match start.iter().find(|(s, x)| *s == l.symbol && x.instrument == l.instrument) {
+            Some((_, x)) => {
+                l.units = x.units;
+                l.residual = (l.delta + x.units as f64 * l.per_unit) * l.spot * 0.01;
+            }
+            None => all = false,
+        }
+    }
+    h.after = h.lines.iter().map(|l| l.residual).sum();
+    h.held = all;
+    h
 }

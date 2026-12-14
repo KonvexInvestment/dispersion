@@ -4,7 +4,7 @@ use chrono::Days;
 use common::fixture;
 use dispersion::{
     market::{Pair, Snapshot},
-    report::analyze,
+    report::{Holding, analyze},
     selection::{Settings, select},
     shock::Shock,
 };
@@ -165,6 +165,45 @@ fn drift_keeps_original_lots_even_in_a_large_move() {
     assert!(analyze(&x, &s, Some(&live), Some(&r.book.holdings())).is_err());
     live.pop();
     assert!(analyze(&x, &s, Some(&live), Some(&r.book.holdings())).is_err());
+}
+#[test]
+fn start_hedge_is_kept_while_deltas_drift() {
+    let x = fixture();
+    let s = Settings::default();
+    let r = analyze(&x, &s, None, None).unwrap();
+    assert!(!r.hedge.held);
+    let pinned = r.holdings();
+    assert!(pinned.iter().all(|h| h.hedge.is_some()));
+    let back: Vec<Holding> = serde_json::from_slice(&serde_json::to_vec(&pinned).unwrap()).unwrap();
+    assert_eq!(back, pinned);
+    let mut live: Vec<_> = select(&x, &s)
+        .unwrap()
+        .basket
+        .iter()
+        .map(|m| m.pair.clone())
+        .collect();
+    for p in &mut live {
+        p.frozen = false;
+    }
+    let k = live.iter().position(|p| p.symbol != "SPX").unwrap();
+    live[k].call.delta += 0.2;
+    let drifted = live[k].symbol.clone();
+    let u = analyze(&x, &s, Some(&live), Some(&pinned)).unwrap();
+    assert!(u.hedge.held);
+    for (a, b) in r.hedge.lines.iter().zip(&u.hedge.lines) {
+        assert_eq!(a.units, b.units);
+    }
+    let l = u.hedge.lines.iter().find(|l| l.symbol == drifted).unwrap();
+    assert!((l.residual - (l.delta + l.units as f64 * l.per_unit) * l.spot * 0.01).abs() < 1e-9);
+    assert_ne!(l.fresh, l.units);
+    // Holdings without a stored hedge, or with a changed quantity, get a fresh one.
+    let f = analyze(&x, &s, Some(&live), Some(&r.book.holdings())).unwrap();
+    assert!(!f.hedge.held);
+    let g = f.hedge.lines.iter().find(|l| l.symbol == drifted).unwrap();
+    assert!(l.residual.abs() > g.residual.abs() + 1.);
+    let fresh: Vec<_> = u.hedge.lines.iter().map(|l| l.fresh).collect();
+    assert_eq!(f.hedge.lines.iter().map(|l| l.units).collect::<Vec<_>>(), fresh);
+    assert_eq!(f.hedge.after, u.hedge.fresh_after);
 }
 #[test]
 fn bad_settings_and_shocks_are_rejected() {

@@ -256,6 +256,14 @@ impl Dashboard {
                     );
                     cell(p, c[8], cash(r.raw, 0), BODY, false);
                     match report.hedge.lines.get(k) {
+                        // Start hedge that a fresh hedge would change: show both.
+                        Some(h) if h.units != h.fresh => cell(
+                            p,
+                            c[9],
+                            format!("{} → {}", signed(h.units as f64, 0), signed(h.fresh as f64, 0)),
+                            AMBER,
+                            false,
+                        ),
                         Some(h) if k > 0 => {
                             cell(p, c[9], format!("{} Stk.", signed(h.units as f64, 0)), BODY, false)
                         }
@@ -342,12 +350,22 @@ impl Dashboard {
             p,
             q.left() + PAD,
             q.bottom() - 22.,
-            format!(
-                "Stückzahlen vom {} Uhr   ·   Delta bei 1 % Gleichlauf: ohne Hedge {}, mit Hedge {}",
-                when(s.fixed),
-                cash(report.hedge.before, 0),
-                cash(report.hedge.after, 0)
-            ),
+            if report.hedge.held {
+                format!(
+                    "Stückzahlen vom {} Uhr   ·   Delta bei 1 % Gleichlauf: ohne Hedge {}, mit Start-Hedge {}, neu gehedgt {}",
+                    when(s.fixed),
+                    cash(report.hedge.before, 0),
+                    cash(report.hedge.after, 0),
+                    cash(report.hedge.fresh_after, 0)
+                )
+            } else {
+                format!(
+                    "Stückzahlen vom {} Uhr   ·   Delta bei 1 % Gleichlauf: ohne Hedge {}, mit Hedge {}",
+                    when(s.fixed),
+                    cash(report.hedge.before, 0),
+                    cash(report.hedge.after, 0)
+                )
+            },
             font(12.5),
             MUTED,
         );

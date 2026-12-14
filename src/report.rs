@@ -49,6 +49,9 @@ pub struct Holding {
     pub call: i32,
     pub put: i32,
     pub qty: i32,
+    /// Start hedge of the underlying, fixed with the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hedge: Option<crate::hedge::StartHedge>,
 }
 impl Book {
     pub fn holdings(&self) -> Vec<Holding> {
@@ -58,9 +61,48 @@ impl Book {
                 call: r.call.id,
                 put: r.put.id,
                 qty: r.qty,
+                hedge: None,
             })
             .collect()
     }
+}
+impl Report {
+    /// Holdings with this report's hedge quantities: what the model pins and
+    /// saves, so the start hedge survives marks and restarts.
+    pub fn holdings(&self) -> Vec<Holding> {
+        self.book
+            .rows
+            .iter()
+            .map(|r| Holding {
+                call: r.call.id,
+                put: r.put.id,
+                qty: r.qty,
+                hedge: self
+                    .hedge
+                    .lines
+                    .iter()
+                    .find(|l| l.symbol == r.symbol)
+                    .map(|l| crate::hedge::StartHedge {
+                        instrument: l.instrument.clone(),
+                        units: l.units,
+                    }),
+            })
+            .collect()
+    }
+}
+/// Start hedge per symbol for the pinned holdings that carry one and whose
+/// quantity is unchanged; a changed quantity gets a fresh hedge.
+fn start_hedge(book: &Book, pinned: &[Holding]) -> Vec<(String, crate::hedge::StartHedge)> {
+    book.rows
+        .iter()
+        .filter_map(|r| {
+            pinned
+                .iter()
+                .find(|h| h.call == r.call.id && h.put == r.put.id && h.qty == r.qty)
+                .and_then(|h| h.hedge.clone())
+                .map(|x| (r.symbol.clone(), x))
+        })
+        .collect()
 }
 fn revalue(fit: &Fit<'_>, base: &[Holding], settings: &Settings) -> Result<Book> {
     ensure!(base.len() == fit.basket.len(), "Stückzahlen unvollständig");
@@ -303,7 +345,10 @@ fn evaluate(
             .collect::<Vec<_>>(),
         correlation::trading_days(date, snap.expiry),
     );
-    let hedge = hedge(&book, capture, s.index_hedge);
+    let mut hedge = hedge(&book, capture, s.index_hedge);
+    if let Some(start) = pinned.map(|h| start_hedge(&book, h)).filter(|x| !x.is_empty()) {
+        hedge = crate::hedge::hold(hedge, &start);
+    }
     let corr = capture.and_then(|c| Correlation::compute(c, snap.expiry));
     let risk = crate::scenario::analyze(&book, capture, &hedge, corr.as_ref(), days);
     let mut signal_missing = None;

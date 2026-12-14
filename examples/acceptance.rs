@@ -234,7 +234,7 @@ fn check(path: Option<String>, renew: bool) -> Result<bool> {
                 "fixed": Utc::now().timestamp(),
                 "scan": snap.captured,
                 "expiry": snap.expiry,
-                "holdings": r.book.holdings(),
+                "holdings": r.holdings(),
             }))?,
         )?;
         println!("Modell festgelegt: {MODEL}");
@@ -351,7 +351,8 @@ async fn monitor(path: Option<String>, minutes: u64) -> Result<bool> {
             Ok(r) => obs.push(json!({
                 "at": at, "ok": true, "oldest": r.oldest, "latest": r.latest,
                 "skew": r.latest - r.oldest, "vega_pct": r.book.pct,
-                "delta_after": r.hedge.after, "theta": r.book.theta,
+                "delta_after": r.hedge.after, "delta_fresh": r.hedge.fresh_after,
+                "held": r.hedge.held, "theta": r.book.theta,
             })),
             Err(e) => {
                 obs.push(json!({"at": at, "ok": false, "error": format!("{e:#}")}));

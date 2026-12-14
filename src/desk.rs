@@ -226,7 +226,7 @@ impl Model {
             holdings: self
                 .report
                 .as_ref()
-                .map(|r| r.book.holdings())
+                .map(|r| r.holdings())
                 .unwrap_or_default(),
             marks: self.marks.as_deref().cloned(),
         };
@@ -673,7 +673,7 @@ impl Engine {
         assert!(state.offline);
         let snap = state.snap.as_ref().unwrap().clone();
         let report = state.report.as_ref().unwrap().clone();
-        let fixed = report.book.holdings();
+        let fixed = report.holdings();
         for i in 1..=60 {
             if i == 33 {
                 state.tick_at(
@@ -783,7 +783,7 @@ impl Engine {
                 leg.iv += vol / 100.;
             }
         }
-        let report = mark_frozen(snap, &state.plan, &inputs, &initial.book.holdings(), at).unwrap();
+        let report = mark_frozen(snap, &state.plan, &inputs, &initial.holdings(), at).unwrap();
         state.refresh_completed(Checked {
             snap: snap.clone(),
             report: Arc::new(report),
@@ -960,7 +960,7 @@ impl Engine {
                     "Uhrzeit hat sich geändert. Bitte nochmals abrufen."
                 );
                 Arc::make_mut(&mut snap).sessions = data.sessions;
-                let holdings = previous.book.holdings();
+                let holdings = previous.holdings();
                 let (r, mode) = if data.frozen {
                     let r = mark_frozen(&snap, &s.plan, &data.pairs, &holdings, data.captured)?;
                     ensure!(
@@ -1261,7 +1261,7 @@ impl Engine {
                     &snap,
                     &state.plan,
                     Some(&pairs),
-                    Some(&report.book.holdings()),
+                    Some(&report.holdings()),
                 )?;
                 current(&snap, &r)?;
                 Ok(r)

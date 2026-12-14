@@ -327,6 +327,11 @@ fn a_reopened_model_preserves_quantities_conids_and_marks_without_live_status() 
     for (a, b) in actual.book.rows.iter().zip(next.book.rows.iter()) {
         assert_eq!((a.call.id, a.put.id, a.qty), (b.call.id, b.put.id, b.qty));
     }
+    // The start hedge is saved with the model and survives the restart.
+    assert!(actual.hedge.held);
+    for (a, b) in actual.hedge.lines.iter().zip(&next.hedge.lines) {
+        assert_eq!((&a.instrument, a.units), (&b.instrument, b.units));
+    }
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
     // A port override exposes the saved book for comparison only. It
     // must never start subscriptions for these contracts on a new port.
