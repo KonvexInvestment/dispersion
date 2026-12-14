@@ -619,7 +619,7 @@ def mutations(doc):
     def beta(d):
         d["report"]["factor"]["lines"][0]["clean"]["beta"] *= 1.01
     def flag(d):
-        d["report"]["quality"]["checks"][1]["flags"].pop()
+        next(c for c in d["report"]["quality"]["checks"] if c["flags"])["flags"].pop()
     return {"Menge": qty, "Einheit": unit, "fehlender Titel": member,
             "vertauschte Kontrakte": swap, "Vorzeichen": sign, "IV": iv, "Hedge": hedge,
             "Beta": beta, "Qualitätsmarke": flag}

@@ -43,7 +43,9 @@ impl Dashboard {
             );
             return;
         };
-        let expired = now() > sig.stamp + SIGNAL_MINUTES * 60;
+        // A demo state is read at its own time stamp.
+        let at = s.snap.as_deref().filter(|q| q.demo).map_or_else(now, |q| q.captured);
+        let expired = at > sig.stamp + SIGNAL_MINUTES * 60;
         let ink = if expired { DIM } else { tone(sig.state) };
         let title = left(p, x, r.top() + 72., sig.state.label(), bold(22.), ink);
         let when = if expired {

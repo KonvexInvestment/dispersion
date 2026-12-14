@@ -114,7 +114,7 @@ impl Dashboard {
             rect(q.right() - PAD - 222., q.top() + 12., 132., 32.),
             "TWS-Liste",
             Icon::Layers,
-            Quiet,
+            if s.snap.as_deref().is_some_and(|q| q.demo) { Off } else { Quiet },
         ) {
             self.open(Dialog::Watchlist, s);
         }
@@ -130,7 +130,7 @@ impl Dashboard {
         let mut cols = vec!["Basiswert", "Seite", "Anzahl", "Kurs", "Strike", "IV"];
         cols.extend(match group {
             0 => ["Min. OI", "Straddle-Δ", "Vega", "Hedge", "Gewicht"],
-            1 => ["Δ 1 % vor Hedge", "Γ 1 %", "Theta / T", "Faktor-Vega", "Prämie"],
+            1 => ["Δ 1 %", "Γ 1 %", "Theta / T", "Faktor-Vega", "Prämie"],
             _ => ["Spread", "Limit", "Ziel", "Ist", "Abweichung"],
         });
         let sizes = [

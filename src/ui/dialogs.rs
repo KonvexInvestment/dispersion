@@ -265,7 +265,7 @@ impl Dashboard {
                 r.qty.abs(),
                 strike(r.strike),
                 date(q.expiry),
-                s.mode(now()).label()
+                if q.demo { "Demo" } else { s.mode(now()).label() }
             ),
             med(13.5),
             BODY,

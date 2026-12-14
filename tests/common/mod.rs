@@ -71,5 +71,6 @@ pub fn fixture() -> Snapshot {
         sessions: vec![],
         schema: 2,
         capture: None,
+        demo: false,
     }
 }

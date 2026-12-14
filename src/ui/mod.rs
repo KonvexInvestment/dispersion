@@ -200,7 +200,10 @@ impl Dashboard {
             x += w + if wide { 38. } else { 26. };
         }
         let mode = s.mode(at);
-        let (label, tone) = if s.offline {
+        let demo = s.snap.as_deref().is_some_and(|q| q.demo);
+        let (label, tone) = if demo {
+            ("Demo", AMBER)
+        } else if s.offline {
             ("Offline", DIM)
         } else if s.progress.as_ref().is_some_and(|j| j.scan) && s.snap.is_none() {
             ("Scan läuft", BLUE)
@@ -292,13 +295,14 @@ impl Dashboard {
             Icon::Lock,
             MUTED,
         );
+        let demo = s.snap.as_deref().is_some_and(|q| q.demo);
         left(
             p,
             badge.left() + 25.,
             badge.center().y,
-            "Modell",
+            if demo { "Demo" } else { "Modell" },
             med(12.),
-            MUTED,
+            if demo { AMBER } else { MUTED },
         );
         if hit(ui, badge, "Modell erklären")
             .on_hover_text("Modellpositionen und Bewertungsregeln")

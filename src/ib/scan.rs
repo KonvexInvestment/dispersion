@@ -756,6 +756,7 @@ impl Feed {
                 blocked: input.blocked.clone(),
                 earnings_checksum: input.earnings_checksum.clone(),
             })),
+            demo: false,
         };
         snap.validate()?;
         Ok(snap)

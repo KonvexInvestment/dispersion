@@ -190,6 +190,10 @@ pub struct Snapshot {
     /// Raw chains, series, hedge quotes and references of a schema-2 scan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture: Option<Box<crate::capture::Capture>>,
+    /// Synthetic demo state from examples/demo.rs: opens offline only and
+    /// carries the mark in the window.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub demo: bool,
 }
 impl Snapshot {
     pub fn is_open(&self, now: i64) -> bool {

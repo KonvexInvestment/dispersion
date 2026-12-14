@@ -357,6 +357,8 @@ impl State {
             }
         };
         let universe = weights.as_ref().map_or(0, |w| w.top().len());
+        // A demo state never opens a connection to IB.
+        let offline = offline || snap.as_deref().is_some_and(|s: &Snapshot| s.demo);
         Ok(Self {
             snap,
             plan,
