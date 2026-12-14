@@ -130,9 +130,9 @@ impl Dashboard {
         for (i, t) in [
             "SPX-Korrelation · 20T",
             "Tracking Error p. a.",
-            "Faktor-Vega",
-            "Faktorrest",
-            "Roh-Vega",
+            "Vega-Rest",
+            "Vega-Rest in % des SPXW-Vegas",
+            "Faktor-Rest · bereinigte Betas",
             "Stress-Vega",
             "Theta pro Tag",
             "Spreads hin und zurück",
@@ -153,7 +153,9 @@ impl Dashboard {
                             1 => pct(r.diag.error),
                             2 => cash(b.residual, 2),
                             3 => percent(b.pct, 3),
-                            4 => cash(b.raw, 2),
+                            4 => r.factor.as_ref().map_or("–".into(), |f| {
+                                format!("{}  ·  {} %", cash(f.residual, 0), signed(f.pct(f.residual), 1))
+                            }),
                             5 => cash(b.stress, 2),
                             6 => cash(b.theta, 0),
                             7 => usd(2. * b.crossing),

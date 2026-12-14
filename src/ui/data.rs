@@ -42,7 +42,9 @@ impl Dashboard {
             &[
                 (
                     "Datenmodus",
-                    if s.offline {
+                    if q.is_some_and(|q| q.demo) {
+                        "Demo · synthetische Daten".to_owned()
+                    } else if s.offline {
                         "Offline".to_owned()
                     } else {
                         mode.label().to_owned()
