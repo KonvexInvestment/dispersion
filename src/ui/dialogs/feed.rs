@@ -265,122 +265,142 @@ impl Dashboard {
         }
     }
 
-    pub(super) fn universe_form(&mut self, ui: &mut Ui, s: &State) {
-        use dispersion::market::{DEFAULT_UNIVERSE, parse_universe};
+    pub(super) fn inputs_form(&mut self, ui: &mut Ui, s: &State) {
+        let today = dispersion::market::today();
+        subtitle(ui, "Indexgewichte");
+        match &s.weights {
+            Some(w) => {
+                let age = w.age_days(today);
+                let top: f64 = w.top().iter().map(|r| r.pct).sum();
+                details(
+                    ui,
+                    &[
+                        ("Stichtag", w.as_of.format("%d.%m.%Y").to_string(), TEXT),
+                        ("Quelle", w.source.clone(), BODY),
+                        ("Titel", w.rows.len().to_string(), BODY),
+                        (
+                            "Top 50 · Anteil am Fonds",
+                            format!("{} %", signed(top, 2).trim_start_matches('+')),
+                            BODY,
+                        ),
+                        (
+                            "Alter",
+                            format!("{age} Tage"),
+                            if age > dispersion::inputs::MAX_WEIGHT_AGE_DAYS {
+                                RED
+                            } else {
+                                MINT
+                            },
+                        ),
+                    ],
+                );
+                if age > dispersion::inputs::MAX_WEIGHT_AGE_DAYS {
+                    para(
+                        ui,
+                        "Älter als 10 Tage. Das Signal bleibt gesperrt, bis eine aktuelle Datei importiert ist.",
+                        RED,
+                    );
+                }
+            }
+            None => para(
+                ui,
+                "Keine Gewichte. Ohne sie gibt es weder Scan noch Signal.",
+                AMBER,
+            ),
+        }
         para(
             ui,
-            "Ein US-Aktienkürzel pro Zeile oder eine TWS-Liste mit SYM oder DES für Aktien. IB liefert dann die Branchen. Für eigene Gruppen schreibe je Zeile den Sektor und die Symbole. SPX wird automatisch ergänzt.",
-            BODY,
+            "Quelle: Bestandsdatei des SPDR S&P 500 ETF (SPY) von State Street als Excel-Datei oder eine CSV mit den Spalten as_of,ticker,weight_pct. Die Datei bleibt lokal; die App lädt nichts aus dem Internet.",
+            MUTED,
         );
-        let a = region(ui, 49.);
+        let a = region(ui, 44.);
         if button(
             ui,
-            rect(a.left(), a.top(), 158., 35.),
-            "Liste laden",
+            rect(a.left(), a.top(), 236., 36.),
+            "SPY-Datei importieren",
             Icon::Layers,
-            Quiet,
+            if s.progress.is_some() { Off } else { Quiet },
         ) && let Some(file) = rfd::FileDialog::new()
-            .set_title("Aktienliste öffnen")
-            .add_filter("Textliste", &["txt", "csv"])
+            .set_title("SPY-Bestandsdatei öffnen")
+            .add_filter("Bestandsdatei", &["xlsx", "csv"])
             .pick_file()
         {
-            let read = (|| -> Result<String> {
-                anyhow::ensure!(std::fs::metadata(&file)?.len() <= 65_536, "Maximal 64 KiB.");
-                Ok(std::fs::read_to_string(file)?)
-            })();
-            match read {
-                Ok(v) => {
-                    self.universe = v;
-                    self.local_error = None;
-                }
-                Err(e) => self.local_error = Some(format!("{e:#}")),
+            let result = self.engine.import_weights(&file);
+            if result.is_ok() {
+                self.toast = Some(("Indexgewichte importiert".into(), Instant::now()));
             }
+            self.perform(result, false);
         }
-        if button(
-            ui,
-            rect(a.left() + 170., a.top(), 181., 35.),
-            "Standardliste",
-            Icon::Scan,
-            Quiet,
-        ) {
-            self.universe = DEFAULT_UNIVERSE.into();
-        }
-        right(
-            ui.painter(),
-            a.right(),
-            a.top() + 18.,
-            "UTF-8   ·   10 bis 505 Aktien",
-            font(13.),
-            MUTED,
-        );
-        let frame = Frame::new()
-            .fill(BG)
-            .inner_margin(12)
-            .corner_radius(8)
-            .stroke(Stroke::new(1., DETAIL));
-        let height = (ui.ctx().content_rect().height() - 445.).clamp(175., 365.);
-        frame.show(ui, |ui| {
-            ScrollArea::vertical()
-                .id_salt("Aktienliste")
-                .max_height(height)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let resp = ui.add(
-                        TextEdit::multiline(&mut self.universe)
-                            .desired_rows(12)
-                            .font(FontId::monospace(13.5))
-                            .desired_width(ui.available_width() - 5.)
-                            .frame(Frame::NONE)
-                            .char_limit(65536),
+        separator(ui);
+        subtitle(ui, "Quartalszahlen bis zum Verfall");
+        let expiry = s.snap.as_ref().map_or(s.proposed_expiry(), |q| q.expiry);
+        match (&s.earnings, &s.weights) {
+            (Some(e), Some(w)) => {
+                use dispersion::inputs::Check;
+                let (mut clear, mut events, mut open) = (0, vec![], vec![]);
+                for r in w.top() {
+                    match e.check(&r.symbol, today, expiry) {
+                        Check::Clear => clear += 1,
+                        Check::Event { date, .. } => {
+                            events.push(format!("{} {}", r.symbol, date.format("%d.%m.")))
+                        }
+                        Check::Unchecked(why) => open.push(format!("{} ({why})", r.symbol)),
+                    }
+                }
+                details(
+                    ui,
+                    &[
+                        ("Verfall", expiry.format("%d.%m.%Y").to_string(), TEXT),
+                        ("Ohne Termin bis Verfall", clear.to_string(), MINT),
+                        ("Mit Termin", events.len().to_string(), AMBER),
+                        (
+                            "Ungeprüft",
+                            open.len().to_string(),
+                            if open.is_empty() { MINT } else { RED },
+                        ),
+                        ("Prüfsumme", e.checksum.clone(), MUTED),
+                    ],
+                );
+                if !events.is_empty() {
+                    para(ui, format!("Termin vor Verfall   ·   {}", events.join(", ")), AMBER);
+                }
+                if !open.is_empty() {
+                    para(
+                        ui,
+                        format!("Ungeprüft, nicht im Korb   ·   {}", open.join(", ")),
+                        RED,
                     );
-                    #[cfg(feature = "qa")]
-                    crate::ui::qa::register(ui, resp.rect.intersect(ui.clip_rect()), "Listentext");
-                    let _ = resp;
-                });
-        });
-        ui.add_space(13.);
-        let valid = match parse_universe(&self.universe) {
-            Ok(v) => {
-                let n = v.len() - 1;
-                let origin = if v[1].1.is_empty() {
-                    "Branchen aus IB-Kontraktdaten"
-                } else {
-                    "Sektoren aus der Liste"
-                };
-                para(ui, format!("{n} Aktien und SPX   ·   {origin}"), MINT);
-                if n < s.plan.count {
-                    para(ui, "Zu wenige Werte für die aktuelle Korbgröße.", AMBER);
                 }
-                n >= s.plan.count
             }
-            Err(e) => {
-                para(ui, format!("{e:#}"), AMBER);
-                false
-            }
-        };
+            (None, _) => para(
+                ui,
+                "Keine Quartalsdatei. Alle Titel gelten als ungeprüft; es gibt kein Signal.",
+                AMBER,
+            ),
+            (Some(_), None) => para(ui, "Erst die Indexgewichte importieren.", AMBER),
+        }
         para(
             ui,
-            "Der bestehende Korb bleibt unverändert. Erst ein neuer IB-Scan verwendet die gespeicherte Liste. Prüfe die Indexzugehörigkeit der Titel. Größere Listen benötigen mehr Zeit.",
+            "CSV mit den Spalten symbol, coverage_until, status (confirmed, estimated, none_before, released, unknown), date, timing (BMO, AMC, UNK), source_1, source_2, checked_at und optional notes. Je Titel zwei Quellen getrennter Herkunft, Prüfung höchstens 7 Tage alt.",
             MUTED,
         );
-        let (no, yes) = footer(
+        let a = region(ui, 44.);
+        if button(
             ui,
-            "Liste speichern",
-            Icon::Check,
-            valid && s.progress.is_none(),
-        );
-        if no {
-            self.dialog = None;
-        }
-        if yes {
-            let result = self.engine.configure(&self.universe);
+            rect(a.left(), a.top(), 260., 36.),
+            "Quartalsdatei importieren",
+            Icon::Layers,
+            if s.progress.is_some() { Off } else { Quiet },
+        ) && let Some(file) = rfd::FileDialog::new()
+            .set_title("Quartalsdatei öffnen")
+            .add_filter("CSV", &["csv"])
+            .pick_file()
+        {
+            let result = self.engine.import_earnings(&file);
             if result.is_ok() {
-                self.toast = Some((
-                    "Aktienliste für den nächsten Scan gespeichert".into(),
-                    Instant::now(),
-                ));
+                self.toast = Some(("Quartalsdatei importiert".into(), Instant::now()));
             }
-            self.perform(result, true);
+            self.perform(result, false);
         }
     }
 

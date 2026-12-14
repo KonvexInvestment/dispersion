@@ -48,22 +48,19 @@ DIE FÜNF ANSICHTEN
      vor Modellwechsel, neuem Handelstag oder Beenden.
 
 ⌘2   Korbwahl
-     Vergleiche zehn und 15 Titel. „Kosten & OI“ zeigt die Folgen
-     strengerer Liquiditätsgrenzen für Kosten und Indexabbildung.
-     „Filter anwenden“ oder ein Titelausschluss berechnet den Korb neu.
+     Vergleiche zehn und 15 Titel. Ein Titelausschluss berechnet den
+     Korb neu.
 
 ⌘3   Risiko
      Wähle eine Zelle der Kurs-/IV-Matrix für die IB-Neubewertung.
-     „Weitere Zeitfenster“ prüft drei Vega-Regeln mit rollierender
-     Titelauswahl. Der Rückblick verwendet die heutige Liquidität.
 
 ⌘4   IB-Daten
-     Hier stehen Datenstand, Abrufprobleme und Aktienliste. Die Vorgabe
-     enthält 80 vorausgewählte Aktien. Eine eigene Liste kann bis zu
-     505 Kürzel enthalten. Prüfe die Indexzugehörigkeit vor dem Scan.
-     Für einzelne Kürzel oder Zeilen wie SYM,AAPL,SMART und
-     DES,AAPL,STK,SMART,,,, liefert IB die Branche.
-     Aktienliste.txt zeigt die Eingabe mit eigenen Gruppen.
+     Hier stehen Datenstand, Abrufprobleme und die Eingangsdaten.
+     Vor dem ersten Scan: unter „Eingangsdaten“ die Bestandsdatei des
+     SPY von State Street (Excel) importieren. Der Scan umfasst SPX und
+     die 50 größten Werte daraus. Danach die Quartalsdatei (CSV) mit
+     zwei Quellen je Titel importieren. Ohne beide Dateien gibt es kein
+     Signal.
 
 ⌘5   Modell-P&L
      Ab dem zweiten Kurspaket zeigt die App die Wertänderung einschließlich

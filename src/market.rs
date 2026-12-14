@@ -16,17 +16,6 @@ pub fn default_expiry(day: NaiveDate) -> NaiveDate {
         .find(|x| x.weekday() == Weekday::Fri && (15..=21).contains(&x.day()))
         .unwrap()
 }
-pub const DEFAULT_UNIVERSE: &str = include_str!("../universe.txt");
-pub fn universe_text() -> Result<String> {
-    match std::fs::read_to_string("local/universe.txt") {
-        Ok(v) => Ok(v),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(DEFAULT_UNIVERSE.to_owned()),
-        Err(e) => Err(e.into()),
-    }
-}
-pub fn universe() -> Result<Vec<(String, String)>> {
-    parse_universe(&universe_text()?)
-}
 pub fn valid_symbol(s: &str) -> bool {
     matches!(s, "BRK B" | "BF B")
         || (1..=6).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_uppercase())
@@ -39,109 +28,6 @@ pub fn option_class(s: &str) -> &str {
         _ => s,
     }
 }
-// Recognize the IBKR ticker file forms with explicit US stock symbols.
-// Reject options, bare contract IDs and currencies we cannot represent.
-fn stock_record(line: &str, number: usize) -> Result<&str> {
-    if !line.contains(',') {
-        return Ok(line);
-    }
-    let fields = line
-        .split(',')
-        .map(|s| {
-            let s = s.trim();
-            s.strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-                .unwrap_or(s)
-                .trim()
-        })
-        .collect::<Vec<_>>();
-    let (symbol, venue) = match fields.as_slice() {
-        ["SYM", symbol, exchange] => (*symbol, *exchange),
-        ["DES", symbol, "STK", exchange, more @ ..]
-            if more.len() <= 4 && more.iter().all(|v| v.is_empty()) =>
-        {
-            (*symbol, *exchange)
-        }
-        ["CON", ..] => anyhow::bail!(
-            "Zeile {number}. Für den Aktienscan sind Symbole erforderlich. Eine ConID-Liste wird in TWS geöffnet."
-        ),
-        _ => {
-            anyhow::bail!("Zeile {number}. TWS-Zeile mit SYM oder DES für eine US-Aktie erwartet.")
-        }
-    };
-    ensure!(
-        matches!(
-            venue,
-            "SMART" | "NYSE" | "NASDAQ" | "ARCA" | "ISLAND" | "BATS" | "AMEX" | "NYSEARCA"
-        ),
-        "Zeile {number}. US-Börse oder SMART erwartet."
-    );
-    ensure!(
-        valid_symbol(symbol) || matches!(symbol, "BRK.B" | "BF.B" | "BRK-B" | "BF-B"),
-        "Zeile {number}. Ungültiges TWS-Aktienkürzel."
-    );
-    Ok(symbol)
-}
-
-/// A symbol on its own requests the sector from IB ContractDetails.industry.
-/// Grouped input preserves the user's own sector taxonomy. Do not mix the two.
-pub fn parse_universe(source: &str) -> Result<Vec<(String, String)>> {
-    ensure!(source.len() <= 65_536, "Aktienliste größer als 64 KiB");
-    let mut seen = BTreeSet::new();
-    let mut out = vec![("SPX".into(), "Index".into())];
-    let mut automatic = None;
-    for (i, line) in source.trim_start_matches('\u{feff}').lines().enumerate() {
-        let line = line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        let line = stock_record(line, i + 1)?;
-        let mut parts = line.split_whitespace();
-        let first = parts.next().unwrap();
-        let single = parts.clone().next().is_none() || matches!(line, "BRK B" | "BF B");
-        if single
-            && seen.is_empty()
-            && (line.eq_ignore_ascii_case("symbol") || line.eq_ignore_ascii_case("ticker"))
-        {
-            continue;
-        }
-        ensure!(
-            automatic.get_or_insert(single) == &single,
-            "Zeile {}. Entweder ein Kürzel je Zeile oder durchgehend Sektorgruppen verwenden.",
-            i + 1
-        );
-        let sector = if single { "" } else { first };
-        ensure!(
-            sector.chars().count() <= 40
-                && sector
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '&' | '/')),
-            "Ungültiger Sektor in Zeile {}",
-            i + 1
-        );
-        let names = if single { vec![line] } else { parts.collect() };
-        for raw in names {
-            let ticker = raw.to_ascii_uppercase();
-            let sym = match ticker.as_str() {
-                "BRK.B" | "BRK-B" | "BRKB" => "BRK B",
-                "BF.B" | "BF-B" | "BFB" => "BF B",
-                other => other,
-            };
-            ensure!(
-                valid_symbol(sym) && sym != "SPX" && seen.insert(sym.to_string()),
-                "Zeile {}. Kürzel ungültig oder doppelt: {sym}",
-                i + 1
-            );
-            out.push((sym.to_string(), sector.to_string()));
-        }
-    }
-    ensure!(
-        (10..=505).contains(&seen.len()),
-        "10–505 Aktien erforderlich"
-    );
-    Ok(out)
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Day {
     pub date: NaiveDate,

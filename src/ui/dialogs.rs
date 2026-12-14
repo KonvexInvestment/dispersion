@@ -139,7 +139,7 @@ fn details(ui: &mut Ui, list: &[(&str, String, Ink)]) {
 impl Dashboard {
     pub(super) fn modal(&mut self, ctx: &Context, s: &State, dlg: Dialog) {
         let (title, w) = match dlg {
-            Dialog::Universe => ("Aktienliste für den nächsten Scan".into(), 742.),
+            Dialog::Universe => ("Eingangsdaten".into(), 742.),
             Dialog::Strategy => ("Strategie einstellen".to_string(), 622.),
             Dialog::Scan => ("IB-Scan".into(), 742.),
             Dialog::Review => ("Neuen Scan vergleichen".into(), 790.),
@@ -221,7 +221,7 @@ impl Dashboard {
                             progress(ui, row(a, 26., 4.), j.done, j.total);
                         }
                         match dlg {
-                            Dialog::Universe => self.universe_form(ui, s),
+                            Dialog::Universe => self.inputs_form(ui, s),
                             Dialog::Strategy => self.strategy(ui, s),
                             Dialog::Scan => self.scan_form(ui, s),
                             Dialog::Review => self.review(ui, s),

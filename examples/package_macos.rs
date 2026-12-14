@@ -180,7 +180,6 @@ fn main() -> Result<()> {
         ("docs/Start.txt", "Start.txt"),
         ("docs/Modell.md", "Modell.md"),
         ("docs/IB-Vergleich.md", "IB-Vergleich.md"),
-        ("universe.txt", "Aktienliste.txt"),
     ] {
         fs::copy(from, stage.join(to))?;
     }

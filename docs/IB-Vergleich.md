@@ -50,8 +50,7 @@ Der [TWS-Scanner](https://www.interactivebrokers.com/docs/tws-api/doc/market-sca
 
 Auch in der Antwort auf die Frage nach allen Mitgliedern eines Index und den Positionen eines ETF vom 23. April 2024 beschrieb [Interactive Brokers](https://www.interactivebrokers.com/campus/trading-lessons/requesting-market-data/) diese Daten als damals nicht per API verfügbar. Maßgeblich für diese App bleiben die aktuell abgefragten Scanner-Parameter der lokalen TWS. Ein vollständiger, zeitpunktgetreuer SPX-Bestand wurde im Test nicht ermittelt.
 
-Der Import und der Export verwenden unterschiedliche Varianten des [IBKR-Tickerformats](https://www.ibkrguides.com/traderworkstation/import-tickers-from-a-file.htm).
+Der Export verwendet eine Variante des [IBKR-Tickerformats](https://www.ibkrguides.com/traderworkstation/import-tickers-from-a-file.htm). Die Titelauswahl kommt seit Version 0.4 nicht mehr aus einer Aktienliste, sondern aus der importierten SPY-Bestandsdatei (50 größte Werte).
 
-- **IB-Daten → Aktienliste** akzeptiert US-Aktien in Großschreibung, beispielsweise `SYM,AAPL,SMART` und `DES,AAPL,STK,SMART,,,,`. Die App ermittelt die Kontrakte und Branchen neu. Gruppenzeilen und Einzelsymbole müssen in getrennten Dateien stehen.
 - **Übersicht → TWS-Liste** erzeugt pro Call und Put eine Zeile `CON,ConID,SMART`. In TWS Mosaic steht der Instrumentenimport im Kontextmenü der Watchlist unter **Import/Export → Import Financial Instruments**. Die Datei enthält ausschließlich Kontraktkennungen. Die App verändert die TWS-Watchlist nicht selbst.
 

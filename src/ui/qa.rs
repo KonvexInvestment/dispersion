@@ -42,7 +42,6 @@ enum Action {
     CheckPnl,
     CheckJournal,
     CheckTerms,
-    CheckList,
     CheckFailure,
     Replay,
 }
@@ -64,7 +63,7 @@ impl Driver {
         let profile = env::var("DISPERSION_QA").unwrap_or_default();
         let mut steps=match profile.as_str(){
             "journal"=>vec![Click("Kennzahl Faktor-Vega / Pkt."),Click("Protokoll"),Shot("journal-empty"),Close,Replay,Click("Kennzahl Faktor-Vega / Pkt."),Click("Protokoll"),CheckJournal,Shot("journal"),Close,Click("IB-Daten"),Scroll(655.),Shot("journal-link"),Click("Sitzungsprotokoll"),CheckJournal,Shot("journal-data"),Close],
-            "watchlist"=>vec![Verify(10),Scroll(610.),Click("TWS-Liste"),Shot("watchlist"),Close,Click("IB-Daten"),Click("Aktienliste"),Click("Listentext"),Replace("SYm, BAD, SMART".into()),Shot("list-error"),Click("Listentext"),Replace(["AAPL","AMZN","NVDA","META","MS","UNH","LRCX","KO","CSCO","SBUX"].iter().map(|sym|format!("DES, {sym}, STK, SMART,,,,")).collect::<Vec<_>>().join("\n")),Shot("list-tws"),Click("Liste speichern"),Shot("tws-import")],
+            "watchlist"=>vec![Verify(10),Scroll(610.),Click("TWS-Liste"),Shot("watchlist"),Close],
             "review"=>vec![Verify(10),StageScan,Wait,AssertStage(true,false),Shot("notice"),Click("Hinweis Vergleichen"),Shot("preview"),Click("Scan verwerfen"),AssertStage(false,false),StageScan,Wait,Click("Hinweis Vergleichen"),Click("Scan übernehmen"),Wait,Verify(10),AssertStage(false,true),Shot("adopted")],
             "pnl"|"pnl15"=>vec![Click("P&L"),CheckPnl,Shot("reference"),SimulatePnl,CheckPnl,Shot("pnl"),Scroll(520.),Click("Beiträge-IB-Greeks"),Shot("pnl-greeks"),Click("P&L SPXW"),Shot("pnl-detail"),Close],
             "prepare15"=>vec![Verify(10),Click("Strategie"),Click("Korbgröße-15 Aktien"),Click("Korb berechnen"),Wait,Verify(15),Shot("prepared")],
@@ -73,10 +72,8 @@ impl Driver {
             "fixed15"=>vec![Verify(15),Click("Kurse laden"),Wait,CheckFixed,Shot("fifteen")],
             "monitor"=>vec![Verify(10),Click("Kennzahl Faktor-Vega / Pkt."),Shot("monitor"),Click("Grenzwerte"),Shot("monitor-limits"),Close,Click("Status Faktor-Vega"),Click("Vega-Modell"),Shot("explanation"),Close],
             "replay"=>vec![Verify(10),Replay,Click("Status Faktor-Vega"),Shot("replay"),Click("Vega-Anpassung-Halbes Band"),Shot("buffer"),Click("Vega-Anpassung-Zielgewichte"),Shot("retarget"),Close,Shot("drift")],
-            "list"=>vec![Click("IB-Daten"),Click("Aktienliste"),Shot("universe"),
-                Click("Listentext"),Replace("KO\nAAPL\nAMZN\nNVDA\nMS\nCSCO\nLRCX\nMETA\nUNH\nSBUX\nVZ\nDIS\nNKE\nWMT\nUBER\nPLTR\nBRK.B\nBF.B".to_string()),
-                Shot("universe-import"),Click("Liste speichern"),CheckList,Shot("universe-saved")],
-            "list-scan"=>vec![CheckList,Click("IB-Scan"),Click("Scan starten"),Shot("list-scanning"),Wait,Click("Hinweis Vergleichen"),Shot("list-review"),Click("Scan übernehmen"),Wait,Verify(10),Shot("list-complete"),Click("Korbwahl"),Shot("list-selection")],
+            "list"=>vec![Click("IB-Daten"),Click("Eingangsdaten"),Shot("inputs"),Close],
+            "list-scan"=>vec![Click("IB-Scan"),Click("Scan starten"),Shot("list-scanning"),Wait,Click("Hinweis Vergleichen"),Shot("list-review"),Click("Scan übernehmen"),Wait,Verify(10),Shot("list-complete"),Click("Korbwahl"),Shot("list-selection")],
             "cancel"=>vec![Verify(10),Click("IB-Scan"),Click("Scan starten"),Click("Abbrechen"),Wait,CheckFailure,Shot("cancelled")],
             "failure"=>vec![Verify(10),Click("IB-Scan"),Click("Verfallsdatum"),Replace((today()+chrono::Days::new(14)).format("%d.%m.%Y").to_string()),
                 Shot("invalid-expiry"),Click("Scan starten"),Wait,CheckFailure,Shot("recovered")],
@@ -347,11 +344,6 @@ impl Dashboard {
             Replace(t) => {
                 qa.text = Some(t);
                 qa.replace = true;
-            }
-            CheckList => {
-                assert_eq!(s.universe, 18);
-                assert_eq!(dispersion::market::universe().unwrap().len(), 19);
-                assert!(s.report.is_some());
             }
             CheckFailure => {
                 assert!(s.issue.is_some());

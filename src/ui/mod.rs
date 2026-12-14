@@ -51,7 +51,6 @@ pub struct Dashboard {
     dialog: Option<Dialog>,
     draft: Settings,
     date_entry: String,
-    universe: String,
     port: u16,
     shock: Shock,
     inspected: String,
@@ -84,7 +83,6 @@ impl Dashboard {
             dialog: None,
             date_entry: s.proposed_expiry().format("%d.%m.%Y").to_string(),
             port: s.port,
-            universe: String::new(),
             shock: Shock {
                 spot: -5.,
                 vol: 8.,
@@ -121,13 +119,6 @@ impl Dashboard {
     fn open(&mut self, dlg: Dialog, s: &State) {
         self.local_error = None;
         match dlg {
-            Dialog::Universe => match dispersion::market::universe_text() {
-                Ok(text) => self.universe = text,
-                Err(e) => {
-                    self.local_error = Some(format!("{e:#}"));
-                    self.universe.clear();
-                }
-            },
             Dialog::Strategy => self.draft = s.plan.clone(),
             Dialog::Scan => {
                 self.port = s.port;
@@ -592,7 +583,9 @@ impl Dashboard {
                 p,
                 x,
                 y + 57.,
-                if s.snap.is_some() {
+                if s.weights.is_none() {
+                    "Indexgewichte importieren"
+                } else if s.snap.is_some() {
                     "Kein gültiger Modellkorb"
                 } else {
                     "Daten verbinden"
@@ -600,7 +593,9 @@ impl Dashboard {
                 bold(23.),
                 TEXT,
             );
-            let body = if s.offline {
+            let body = if s.weights.is_none() {
+                "Der Scan und das Signal beruhen auf den 50 größten Werten des S&P 500. Lade die Bestandsdatei des SPY von State Street (Excel) und importiere sie; danach die Quartalsdatei mit zwei Quellen je Titel."
+            } else if s.offline {
                 "Die App wurde im Offline-Modus gestartet. Für einen neuen Scan ist ein Start mit IB-Verbindung erforderlich."
             } else if s.snap.is_some() {
                 "Überprüfe die Filter der Strategie oder wähle einen neuen Verfall über den IB-Scan."
@@ -608,7 +603,17 @@ impl Dashboard {
                 "TWS oder IB Gateway lokal anmelden und die Socket-API aktivieren. Für Kurse und Greeks werden Abos für die Basiswerte und die Optionen benötigt."
             };
             wrap(p, pos2(x, y + 90.), r.width() - 68., body, font(15.), MUTED);
-            if button(
+            if s.weights.is_none() {
+                if button(
+                    ui,
+                    rect(x, y + 185., 196., 39.),
+                    "Eingangsdaten",
+                    Icon::Layers,
+                    Primary,
+                ) {
+                    self.open(Dialog::Universe, s);
+                }
+            } else if button(
                 ui,
                 rect(x, y + 185., 168., 39.),
                 "Scan einrichten",

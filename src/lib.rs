@@ -5,6 +5,7 @@ extern crate self as dispersion;
 mod common;
 pub mod admission;
 pub mod hedge;
+pub mod inputs;
 pub mod ib;
 pub mod market;
 pub mod pnl;

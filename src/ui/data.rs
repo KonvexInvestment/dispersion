@@ -133,8 +133,8 @@ impl Dashboard {
         heading(ui, b, "Datenquellen und Grenzen", "");
         if button(
             ui,
-            rect(b.right() - PAD - 129., b.top() + 12., 129., 32.),
-            "Aktienliste",
+            rect(b.right() - PAD - 165., b.top() + 12., 165., 32.),
+            "Eingangsdaten",
             Icon::Layers,
             if s.progress.is_some() { Off } else { Quiet },
         ) {
@@ -142,7 +142,7 @@ impl Dashboard {
         }
         let mut y = b.top() + 71.;
         for (t,v) in [
-            ("TWS oder IB Gateway",format!("Für den nächsten Scan sind {} Aktien konfiguriert. Mitgliedschaft und Indexgewichte werden nicht automatisch geprüft. Kurse, Historien, Optionsdaten und Handelszeiten stammen von IB.",s.universe)),
+            ("TWS oder IB Gateway",match &s.weights { Some(w) => format!("Der Scan umfasst SPX und die {} größten Werte der SPY-Bestandsdatei vom {}. Kurse, Historien, Optionsdaten und Handelszeiten stammen von IB.", s.universe, w.as_of.format("%d.%m.%Y")), None => "Keine Indexgewichte importiert. Ohne sie startet kein Scan.".to_string() }),
             ("Optionsauswahl","SPXW (PM) und US-Aktienoptionen mit gleichem Verfall und 100er-Multiplikator. Die Suche prüft Strikes im Umkreis von 5 %. Für die Liquidität zählen das kleinere Open Interest und der breitere Spread beider Seiten.".into()),
             ("Modell-Greeks und Open Interest","Tick 13 liefert die Modell-Greeks und den Basiswert. Generic Tick 101 liefert das Open Interest getrennt für Calls und Puts. Fehlende Werte werden nicht geschätzt.".into()),
             ("Überwachung","Bei geöffneter App werden alle ausgewählten Legs während der gemeinsamen IB-Sitzung erneut abgerufen. Bei fehlenden, veralteten oder stark versetzten Kursen erlischt der Live-Status.".into()),

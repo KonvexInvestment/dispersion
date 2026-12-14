@@ -689,7 +689,7 @@ impl Feed {
         progress: Progress<'_>,
     ) -> Result<Snapshot> {
         limits.validate()?;
-        self.scan_names(d, universe()?, limits, progress).await
+        self.scan_names(d, crate::inputs::scan_names()?, limits, progress).await
     }
     pub async fn repair(&self, previous: &Snapshot, progress: Progress<'_>) -> Result<Snapshot> {
         // Only complete a frozen result within the same closed-market session.
@@ -700,7 +700,7 @@ impl Feed {
                 && (0..=3600).contains(&(Utc::now().timestamp() - previous.captured)),
             "Reparatur nur für aktuellen Frozen-Scan"
         );
-        let all = universe()?;
+        let all = crate::inputs::scan_names()?;
         let missing: Vec<_> = all
             .iter()
             .filter(|(s, _)| s == "SPX" || !previous.pairs.iter().any(|p| &p.symbol == s))

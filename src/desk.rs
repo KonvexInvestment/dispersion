@@ -5,7 +5,8 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::{NaiveDate, Utc};
 use dispersion::{
     ib::{self, Feed, InterestCheck, Term},
-    market::{Pair, Snapshot, default_expiry, parse_universe, today, universe},
+    inputs::{Earnings, Weights, scan_names},
+    market::{Pair, Snapshot, default_expiry, today},
     admission,
     report::{Holding, Report, analyze, mark_frozen},
     selection::Settings,
@@ -120,7 +121,10 @@ pub struct State {
     pub reprice: Option<Arc<Repriced>>,
     pub preview: Option<Arc<Model>>,
     pub generation: u64,
+    /// Stocks in the correlation set of the imported weights.
     pub universe: usize,
+    pub weights: Option<Arc<Weights>>,
+    pub earnings: Option<Arc<Earnings>>,
     pub readings: VecDeque<Observation>,
     pub journal: Arc<Journal>,
     /// A model checkpoint exists on disk, whether or not it can be valued.
@@ -336,13 +340,23 @@ impl State {
             .or_else(|| snap.as_ref().map(|s| s.port))
             .unwrap_or(7496);
         ib::check_port(port)?;
-        let universe = match universe() {
-            Ok(x) => x.len() - 1,
+        // Missing weights are shown as guidance, not as an error: a fixed
+        // model can still be valued; only scan and signal need them.
+        let weights = match Weights::load(dir) {
+            Ok(w) => w.map(Arc::new),
             Err(e) => {
-                issue = Some(format!("Aktienliste ungültig. {e:#}"));
-                0
+                issue = Some(format!("Indexgewichte nicht lesbar. {e:#}"));
+                None
             }
         };
+        let earnings = match Earnings::load(dir) {
+            Ok(e) => e.map(Arc::new),
+            Err(e) => {
+                issue.get_or_insert_with(|| format!("Quartalsdatei nicht lesbar. {e:#}"));
+                None
+            }
+        };
+        let universe = weights.as_ref().map_or(0, |w| w.top().len());
         Ok(Self {
             snap,
             plan,
@@ -361,6 +375,8 @@ impl State {
             preview: None,
             generation: 0,
             universe,
+            weights,
+            earnings,
             readings: VecDeque::new(),
             journal: Arc::default(),
             has_model,
@@ -617,7 +633,10 @@ enum Job {
 }
 impl Engine {
     pub fn start(state: State) -> Self {
-        let auto = !state.offline && state.snap.is_none() && state.issue.is_none();
+        let auto = !state.offline
+            && state.snap.is_none()
+            && state.issue.is_none()
+            && state.weights.is_some();
         let (port, expiry) = (state.port, state.proposed_expiry());
         let online = !state.offline;
         let engine = Self(Arc::new(Mutex::new(Inner {
@@ -777,23 +796,31 @@ impl Engine {
         });
         state.issue = Some("OFFLINE-TEST  ·  Simulierte Bewegung von Kursen und IV".into());
     }
-    pub fn configure(&self, source: &str) -> Result<()> {
-        let names = parse_universe(source)?;
+    /// Validates and stores a weights file chosen by the user. A pending
+    /// preview belongs to the former inputs and is dropped.
+    pub fn import_weights(&self, path: &Path) -> Result<()> {
+        self.import(|state| {
+            let w = Weights::import(path)?;
+            w.save(Path::new("local"))?;
+            state.universe = w.top().len();
+            state.weights = Some(Arc::new(w));
+            Ok(())
+        })
+    }
+    /// Validates and stores an earnings file chosen by the user.
+    pub fn import_earnings(&self, path: &Path) -> Result<()> {
+        self.import(|state| {
+            state.earnings = Some(Arc::new(Earnings::import(path, Path::new("local"))?));
+            Ok(())
+        })
+    }
+    fn import(&self, apply: impl FnOnce(&mut State) -> Result<()>) -> Result<()> {
         let mut inner = self.0.lock().unwrap();
         ensure!(
             inner.state.progress.is_none(),
             "Bitte die laufende Abfrage abwarten."
         );
-        ensure!(
-            names.len() > inner.state.plan.count,
-            "Zu wenige Werte für die gewählte Korbgröße."
-        );
-        let tmp = format!("local/universe-{}.tmp", std::process::id());
-        fs::write(&tmp, source)?;
-        fs::rename(tmp, "local/universe.txt")?;
-        inner.state.universe = names.len() - 1;
-        // A pending scan was generated for the former list. It must not be
-        // offered as the result of the newly configured universe.
+        apply(&mut inner.state)?;
         inner.state.preview = None;
         inner.state.calendar = None;
         inner.state.coverage.clear();
@@ -1162,7 +1189,7 @@ impl Engine {
                     .map(|r| r.symbol.clone())
                     .collect::<Vec<_>>()
             } else {
-                universe()?
+                scan_names()?
                     .into_iter()
                     .skip(1)
                     .take(state.plan.count)

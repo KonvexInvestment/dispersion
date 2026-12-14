@@ -324,20 +324,17 @@ fn portfolio_marks_even_when_a_new_lot_is_no_longer_feasible() {
     assert!(analyze(&s, &plan, Some(&batch), Some(&r.book.holdings())).is_err());
 }
 #[test]
-fn universe_input_accepts_ib_share_classes_and_industry_lookup() {
-    use dispersion::market::{DEFAULT_UNIVERSE, option_class, parse_universe};
-    assert_eq!(parse_universe(DEFAULT_UNIVERSE).unwrap().len(), 81);
-    let list = "\u{FEFF}Symbol\nAAPL\nMSFT\nNVDA\nBRK.B\nKO\nMS\nUNH\nAMZN\nBF-B\ncsco\n";
-    let names = parse_universe(list).unwrap();
-    assert_eq!(names.len(), 11);
-    assert_eq!(names[4], ("BRK B".into(), "".into()));
-    assert_eq!(option_class(&names[4].0), "BRKB");
-    assert_eq!(option_class(&names[9].0), "BFB");
-    assert_eq!(names[10].0, "CSCO");
-    for extra in ["SPX", "aapl", "brkb", "KO?", "IT NVDA", "TOOLONGNAME", "=X"] {
-        assert!(parse_universe(&format!("{list}\n{extra}")).is_err());
+fn index_file_tickers_map_to_ib_symbols_and_option_classes() {
+    use dispersion::{inputs::ib_symbol, market::option_class};
+    assert_eq!(ib_symbol("BRK.B").as_deref(), Some("BRK B"));
+    assert_eq!(ib_symbol("brk-b").as_deref(), Some("BRK B"));
+    assert_eq!(ib_symbol("BF.B").as_deref(), Some("BF B"));
+    assert_eq!(option_class("BRK B"), "BRKB");
+    assert_eq!(option_class("BF B"), "BFB");
+    assert_eq!(option_class("SPX"), "SPXW");
+    for bad in ["CASH_USD", "-", "", "TOOLONGNAME", "=X", "ESZ6"] {
+        assert!(ib_symbol(bad).is_none(), "{bad}");
     }
-    assert!(parse_universe("IT AAPL").is_err());
 }
 #[test]
 fn ticks_and_history_survive_the_exact_float_roundtrip() {
