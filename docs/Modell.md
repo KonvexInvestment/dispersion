@@ -12,7 +12,7 @@ Die App liest Marktdaten von Interactive Brokers (IB) und rechnet. Sie sendet ke
 | Quartalsdatei (CSV) | Termin, Zeitpunkt (vor/nach Börse), Status und zwei Quellen je Titel | fehlende oder widersprüchliche Zeile, Status `unknown`, keine zwei getrennten Quellen, Abdeckung endet vor Verfall oder Prüfdatum älter als 7 Tage → Titel „ungeprüft“ |
 | IB-Scan | SPX und die 50 größten Werte nach SPY-Gewicht (GOOG und GOOGL getrennt) | siehe unten |
 
-Der Scan holt je Basiswert die gelisteten Strikes des Verfalls, Geld- und Briefkurse sowie IB-Modellwerte (Tick 13) für Strikes um den geschätzten Forward. Die Suche weitet sich aus, bis der Forward und die 0,5-Delta-IV bestimmbar sind (höchstens ±8 % oder 14 bzw. 24 Strikes). Fehlt im Quote das Open Interest, holt der Scan es für die drei Strikes nahe Delta null nach. Für alle nicht gesperrten Titel kommen Flügel bei 85 bis 115 % des Kurses hinzu. Getrennt davon kommen Tagesschlusskurse (`TRADES`), die tägliche IV von IB, die Cboe-Indizes VIX, COR1M, COR3M, VXAPL, VXAZN, VXGOG, VXGS und VXIBM sowie Kurse für SPY und den Micro-E-mini (MES, erster Kontrakt nach dem Optionsverfall). Ein vollständiger Scan dauerte am 14.12.2026 abends knapp neun Minuten (531 Sekunden).
+Der Scan holt je Basiswert die gelisteten Strikes des Verfalls, Geld- und Briefkurse sowie IB-Modellwerte (Tick 13) für Strikes um den geschätzten Forward. Die Suche weitet sich aus, bis der Forward und die 0,5-Delta-IV bestimmbar sind (höchstens ±8 % oder 14 bzw. 24 Strikes). Fehlt im Quote das Open Interest, holt der Scan es für die drei Strikes nahe Delta null nach. Für alle nicht gesperrten Titel kommen Flügel bei 85 bis 115 % des Kurses hinzu. Getrennt davon kommen Tagesschlusskurse (`TRADES`), die tägliche IV von IB, die Cboe-Indizes VIX, COR1M, COR3M, VXAPL, VXAZN, VXGOG, VXGS und VXIBM sowie Kurse für SPY und den Micro-E-mini (MES, erster Kontrakt nach dem Optionsverfall). Ein vollständiger Scan dauerte am 14.12.2026 abends rund neun Minuten (546 und 532 Sekunden).
 
 ## 2. Optionsmathematik
 
@@ -23,7 +23,7 @@ Der Scan holt je Basiswert die gelisteten Strikes des Verfalls, Geld- und Briefk
 - **0,5-Delta-IV**: der Punkt des Smiles mit ln(K/F) = σ²T/2.
 - Geprüft gegen Hull (Lehrbuchbeispiel), 200 Punkte aus scipy und eine Payoff-Integration als zweite Methode (`tests/vol.rs`, `scripts/reference_vol.py`).
 
-**Grenze:** Einzelwertoptionen sind amerikanisch. Das europäische Modell auf dem Parity-Forward unterschätzt den Wert vorzeitiger Ausübung, besonders bei Calls im Geld kurz vor einem Dividendentermin. Im Probelauf vom 14.12. lag die eigene IV des ABBV-Calls 280 um 3,4 Punkte über der IB-Modell-IV (Verfall am 15.01.2027, kurz vor dem Ex-Tag). Titel mit Ex-Dividende vor Verfall werden noch nicht markiert.
+**Grenze:** Einzelwertoptionen sind amerikanisch. Das europäische Modell auf dem Parity-Forward unterschätzt den Wert vorzeitiger Ausübung, besonders bei Calls im Geld kurz vor einem Dividendentermin. Im Probelauf vom 14.12. lag die eigene IV des ABBV-Calls 280 um 3,4 Punkte über der IB-Modell-IV. Das passt zu dieser Grenze, belegt ist es nicht: Ob ABBV vor dem Verfall am 15.01.2027 ex Dividende geht, wurde nicht geprüft. Titel mit Ex-Dividende vor Verfall werden noch nicht markiert.
 
 ## 3. Implizite und realisierte Korrelation
 
@@ -79,7 +79,7 @@ Das Signal trägt den Zeitstempel seines ältesten Eingangs und verfällt nach 3
 
 ## 6. Delta-Hedge
 
-Jede Aktie wird mit −round(Σ Δ · 100 · q) Stück abgesichert, der Index mit MES (−round(Δ · 100 · q / 5) Kontrakte) oder SPY (Kursverhältnis, Basis bleibt offen). Gerundet wird kaufmännisch weg von null. Die Mengen werden beim Festlegen des Modells bestimmt und mit ihm gespeichert (Start-Hedge). Danach rechnet die App den Rest je Basiswert aus den aktuellen Deltas gegen diesen festen Hedge und zeigt daneben, welche Mengen ein neuer Hedge jetzt hätte. Ein MES entspricht 5 SPX-Einheiten, rund 350 $ je 1 % SPX. Bei kleinen Indexpositionen bleibt deshalb ein Rest, der mit ganzen Kontrakten nicht kleiner wird. Am 14.12. waren das +112 $ je 1 %. Vor dem Hedge glichen sich Aktien- und Indexdelta zufällig auf +14 $ aus. Diese Summe setzt einen Gleichlauf aller Kurse voraus und sagt deshalb wenig.
+Jede Aktie wird mit −round(Σ Δ · 100 · q) Stück abgesichert, der Index mit MES (−round(Δ · 100 · q / 5) Kontrakte) oder SPY (Kursverhältnis, Basis bleibt offen). Gerundet wird kaufmännisch weg von null. Die Mengen werden beim Festlegen des Modells bestimmt und mit ihm gespeichert (Start-Hedge). Danach rechnet die App den Rest je Basiswert aus den aktuellen Deltas gegen diesen festen Hedge und zeigt daneben, welche Mengen ein neuer Hedge jetzt hätte. Ein MES entspricht 5 SPX-Einheiten, rund 350 $ je 1 % SPX. Bei kleinen Indexpositionen bleibt deshalb ein Rest, der mit ganzen Kontrakten nicht kleiner wird. Am 14.12. abends waren das +112 $ je 1 %. Vor dem Hedge glichen sich Aktien- und Indexdelta zufällig auf +14 $ aus. Diese Summe setzt einen Gleichlauf aller Kurse voraus und sagt deshalb wenig.
 
 ## 7. Kosten
 
@@ -120,7 +120,7 @@ Jedes Leg wird mit Black-76 auf seinem Forward neu bewertet. Ausgangs-IV ist die
 - **Stresstests**: Korrelation +10/+25 Punkte bei festen Einzel-IVs, Index- und Aktien-IV getrennt, −5 % in allen Modi, Gap −8 % mit IV-Sprung, Rally, Einzeltitel ±10 %, Zeitablauf.
 - **IB-Neubewertung**: IB berechnet jede Option mit `calculateOptionPrice` für Kurs und IV vor und nach dem Schock. Das eigene Modell rechnet mit denselben Eingaben. Zulässige Abweichung jeweils 2 % des IB-Werts, mindestens 5 $ je Leg, 25 $ je Seite und 50 $ netto.
 
-Beispiel 14.12.: Korrelation +10 Punkte kostet 10.389 $, SPX +10 % bei unveränderten Aktien 74.850 $, sieben Tage Zeitablauf 7.233 $. Nach −10 % ist das Buch mit +1.227 $ je Volapunkt netto long Vega (Sticky Strike): Bei seiner niedrigeren Vola liegt der Index-Straddle nach derselben Bewegung weiter aus dem Geld, sein Vega schrumpft stärker als das der Aktien-Straddles.
+Beispiel 14.12. abends, vor Spreads: Korrelation +10 Punkte kostet 10.389 $, SPX +10 % bei unveränderten Aktien 74.850 $, sieben Tage Zeitablauf 7.233 $. Nach −10 % ist das Buch mit +1.227 $ je Volapunkt netto long Vega (Sticky Strike): Bei seiner niedrigeren Vola liegt der Index-Straddle nach derselben Bewegung weiter aus dem Geld, sein Vega schrumpft stärker als das der Aktien-Straddles.
 
 ## 10. Was das Werkzeug nicht leistet
 

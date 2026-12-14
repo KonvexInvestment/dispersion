@@ -1,209 +1,126 @@
-# Prüfstand 0.3.0 vom 13. Dezember 2026
+# Prüfprotokoll · Version 0.4.0
 
-Am Sonntag liefen die ursprünglichen Datenabrufe mit der lokalen TWS, Port 7496, API-Server 228. Verwendet wurden IB-Frozen-Kurse und separat ausgelesenes OI. Die neuesten gemeinsamen Tageswerte stammen vom Freitag, 11. Dezember. Die nächste von IB gemeldete gemeinsame Sitzung beginnt am 14. Dezember um 15:30 Uhr Berliner Zeit. Ein Test während einer geöffneten US-Sitzung steht aus.
+Stand: 14.12.2026, 23 Uhr Berlin. Die Live-Abnahme am 15.12.2026 steht noch aus (Abschnitt 8). Alle Abrufe bei Interactive Brokers (IB) waren lesend: keine Orders, keine Konto- oder Positionsdaten. Das Protokoll von 0.3.0 liegt unverändert im [Archiv](./archiv/Pruefung-0.3.0.md).
 
-Für die Erweiterungen in 0.3.0 war der TWS-Port bei der erneuten Abnahme geschlossen. Die Auswahl, die Kosten und die rollierende Gegenprobe basieren auf dem gespeicherten IB-Scan. Der Transporttest mit einem lokalen Gegenstück zur TWS und alle gezielt veränderten Kurse sind synthetische Tests. Die unten aufgeführten echten IB-Abrufe aus der ersten Prüfrunde werden separat ausgewiesen.
+## 1. Ausgangslage: die Befunde am Code geprüft
 
-Der direkte [Client-Vergleich](./IB-Vergleich.md) bestätigt die Datenübereinstimmung in der Stichprobe. Kein Test hat Orders übermittelt. Die Positionen sind eine Modellrechnung ohne Depotabgleich, Margin, Provisionen oder Annahmen zum verfügbaren Kapital.
+Vor dem Umbau wurde jeder Befund der Fremdprüfung am Code und an den gespeicherten Daten nachvollzogen (Stand `9600582`, Astras Version 0.3.0).
 
-## Daten und Auswahl
+| Befund | Am Code bestätigt |
+|---|---|
+| Kein Einstiegssignal | Die Überschrift „Long Dispersion“ war die Einstellung `reverse`, kein Signal. Die implizite Korrelation nutzte die Vega-Anteile des eigenen Korbs und die IV am gehandelten Strike, die realisierte die Varianz des Teilkorbs. Aus der Aufnahme vom 13.12. ergaben sich 21,48 % implizit, 12,92 % und 37,76 % realisiert. COR1M stand am 11.12. bei 23,04. Prämie, Break-even und COR1M/COR3M fehlten. |
+| Strikes nach Open Interest | Rangfolge `ln(OI) − 36·|K/S − 1|` nach erfüllter OI-Grenze. Für SPXW ergab das 7300, 3,08 % über dem Kurs, mit Straddle-Delta −0,386. Strike 7100 hätte Delta 0,017 gehabt, scheiterte aber mit 356 Kontrakten an der OI-Grenze. Buch-Delta +7.252 $ je 1 % Gleichlauf, Theta −2.050 $ je Tag, kein Hedge-Instrument. |
+| Faktor-Band ±1 % | Die summierten Standardfehler der Betas ergaben 424 $, das sind 13,7 % des Index-Vegas, bei einem Band von ±1 %. |
+| Quartalszahlen | keine Logik vorhanden |
+| IB-IV zu tief | Gemessen gegen die Cboe-Indizes: An Tagen mit SPX −1,5 % oder schwächer lag die IB-IV seit Oktober im Mittel 5,5 Punkte zu tief (AMZN), 3,2 (GOOGL) und 2,8 (AAPL), vor Oktober 0,3 bis 0,7 Punkte. Für GS und IBM war der Effekt kaum sichtbar, beim SPX gegen VIX 1,2 gegen 1,0. |
+| Testdaten mit β = 1 | `tests/common/mod.rs` gab allen Titeln dieselbe IV-Reihe. |
+| Taleb als Dekoration | Die IV-Schocks wurden mit `beta.level` skaliert und parallel je Leg angesetzt, ohne Smile. Die IB-Neubewertung war ebenso beta-skaliert. |
 
-Der Suchraum dieser Abnahme besteht aus [80 konfigurierten Aktien](../universe.txt). Die Optimierung bestimmt innerhalb dieser Vorauswahl einen Zehner- oder 15er-Korb. Eine Rangfolge des gesamten S&P 500 oder eine Überprüfung aller aktuellen Indexmitglieder fand nicht statt. Der [IB-Client-Vergleich](./IB-Vergleich.md) dokumentiert die Grenzen der Scannerabfrage und die Importmöglichkeiten.
+## 2. Unabhängige Belege
 
-Zwei vollständige Scans des endgültigen Suchbereichs lieferten am 13. Dezember um 12:06:14 und 12:15:02 Uhr Berliner Zeit jeweils 80 Aktienpaare und ein SPXW-Paar ohne fehlenden Basiswert. Die ConIDs, Modell-Greeks, IV, OI und Bid/Ask aller 162 Optionsserien waren bei beiden Abrufen identisch. Dieses Ergebnis gilt für den eingefrorenen Markt. 17 Aktien erfüllten die Liquiditäts- und Modellfilter.
+| Ergebnis | Beleg | Ergebnis am 14.12. |
+|---|---|---|
+| Optionsmathematik | Hull (Call 4,76, Put 0,81), 200 Punkte aus scipy, Payoff-Integration als zweite Methode (`tests/vol.rs`, `scripts/reference_vol.py`) | bestanden |
+| Rechenweg vom Rohstoff zur Entscheidung | `scripts/audit.py` rechnet Strikes, Forward, IVs, Korrelation, Break-even, Mengen, Hedge, Kosten, Signal, Datenqualität, Betas und Bootstrap-Band aus dem Rohexport nach. Neun gezielte Fehler (Menge, Einheit, fehlender Titel, vertauschte Kontrakte, Vorzeichen, IV, Hedge, Beta, Qualitätsmarke) müssen auffallen. | Live-Scan: 604 Prüfungen, 0 Abweichungen, 9 von 9 Fehlern erkannt |
+| Methodennähe zu Cboe | zeitgleicher COR1M-Wert. Erwartetes Band aus der Datenprobe: −2,43 bis +1,79 Punkte | Scan 1: 23,95 % gegen 23,75 (+0,20). Scan 2: 24,19 % gegen 24,00 (+0,19). Bestanden |
+| ATM-IV gegen IB | eigene IV aus dem Mid gegen die IB-Modell-IV, zwei Strikes am Forward, beide Rechte. Grenzen: Median ≤ 0,3, 95-%-Quantil ≤ 1,0 Punkte | Scan 2: 204 Legs, Median 0,29, 95 % **1,08**. **Nicht bestanden** (Abschnitt 4) |
+| Strikes nahe Delta null | IB-Deltas der gewählten Paare, |Δ_C + Δ_P| ≤ 0,10 | größter Wert 0,092, bestanden |
+| Deltaneutral nach Hedge | Rest je Basiswert aus IB-Deltas: Aktie ≤ 1 Stück, Index ≤ ½ MES | größter Indexrest 1,63 Einheiten (Grenze 2,5), bestanden |
+| Vega-neutral beim Start | Roh-Vega aus IB-Vegas, Rest ≤ 2 % | +12,74 $ (+0,38 %), bestanden |
+| Datenqualität | Markierungen gegen Cboe-Spannen; erwartet AMZN 20.11., AAPL 05.11., GOOGL 10.12.; Fehlalarme vor Oktober ≤ 2 % | alle drei markiert. Fehlalarme: AAPL **5,9 %** und GOOGL **4,4 %** verfehlen das Ziel (Abschnitt 5) |
+| Beta-Schätzer | bekannte Betas 0,4 bis 1,6: Abdeckung des 2-SE-Intervalls, Schrumpfung exakt, Kappung, keine Brücken, Bootstrap reproduzierbar (`tests/factor.rs`); Parität mit Python | bestanden |
+| Prognosegüte von COR1M | Blockstudie, nicht überlappende 21-Tage-Blöcke, letzte 12 Monate | 11 Blöcke, COR1M nur in 6 über der realisierten Korrelation, im Mittel +1,3 Punkte. Ungünstig für die Strategie, unverändert berichtet |
+| Nur lesend | `tests/readonly.rs` durchsucht `src/`, `examples/`, `tests/` und `scripts/` nach Order-, Konto-, Positions-, PnL- und Ausführungsaufrufen und nach den Modulen `ibapi::orders` und `ibapi::accounts` | bestanden. Die geplante Erweiterung des Loopback-Tests auf alle Scan-Pfade ist **nicht umgesetzt** |
+| Demobild stimmig | Audit über den Export des Demostands | 527 Prüfungen, 0 Abweichungen, 9 von 9 Fehlern erkannt |
+| Oberfläche | QA-Profile durch alle Ansichten und Dialoge bei 1380 × 900 und 990 × 620 | 17 Bilder je Größe. Zwei Überlappungen gefunden und behoben |
+| Tests | `cargo test --release --locked --all-targets`, `cargo clippy … -D warnings` | 104 bestanden, 0 fehlgeschlagen, 2 ignoriert (TWS-Integration). Clippy ohne Befund |
 
-Die anfängliche Indexsuche im engeren Bereich ergab Strike 7100 mit 356 offenen Calls und 1.652 Puts. Die Grenze von 500 je Seite war verletzt. Eine unabhängige Kontrolle aller 142 qualifizierten SPXW-Strikes innerhalb von 5 % des eingefrorenen Modellkurses ergab drei hinreichend liquide Paare. Das endgültige Rust-Screening verwendete denselben prozentualen Bereich um die IB-Tageskursreferenz und prüfte 141 mögliche Indexstrikes. Die Kursreferenzen sind geringfügig verschieden.
+## 3. Live-Scans am 14.12.2026
 
-Der liquidere Strike 7300 liegt 3,08 % über dem IB-Modellkurs von 7.081,69. Der lineare Indexeffekt allein beträgt für zwei Short-Straddles rund **+5.460 USD** bei 1 % SPX-Anstieg. Der gesamte Korb hat bei parallel um 1 % steigenden Kursen ein Delta von **+7.252 USD**. Die Oberfläche warnt vor diesem Richtungsrisiko.
+Beide Scans liefen während der US-Sitzung mit Echtzeitkursen (Client 19613), Verfall 15.01.2027, SPX und die 50 größten Werte nach SPY-Gewicht. Alle Werte stammen aus den gespeicherten Scans und dem Audit-Export. Scan 1 wurde dafür mit denselben Gewichten und ohne Quartalsdatei nachgerechnet, so wie er gelaufen war.
 
-### Gemeinsamer Verfall 15. Januar 2027
-
-Die Stückzahlen gelten jeweils für Call und Put. Das kleinere OI ist die Mindestzahl der offenen Kontrakte über beide Seiten. Sie sagt nichts über die zu diesen Kursen verfügbare Ausführungsgröße aus.
-
-| Basiswert | Strike | Stück je Seite | Kleineres OI |
-|---|---:|---:|---:|
-| SPXW | 7.300 | −2 | 913 |
-| KO | 92,50 | +53 | 6.597 |
-| AAPL | 340 | +9 | 11.154 |
-| AMZN | 250 | +10 | 18.842 |
-| NVDA | 130 | +17 | 25.420 |
-| MS | 165 | +11 | 552 |
-| CSCO | 120 | +14 | 3.088 |
-| LRCX | 180 | +9 | 1.560 |
-| META | 680 | +2 | 2.151 |
-| UNH | 350 | +4 | 6.125 |
-| SBUX | 105 | +12 | 3.270 |
-
-Das ergibt 143 Straddles in elf Positionen und 286 Einzelkontrakte in 22 Optionsserien. MS erreicht die Obergrenze von 2 % des kleineren OI nach Abrundung. Die Netto-Mid-Prämie beträgt 127.775,50 USD. Der theoretische Einstieg bei vollständigem Überqueren der Spreads kostet 136.187 USD. Eine gleich teure Rückabwicklung erhöht die reinen Spreadkosten des Hin- und Rückwegs auf 16.823 USD.
-
-| Kennzahl | 10 Aktien | 15 Aktien |
+| | Scan 1 (21:31 Uhr) | Scan 2 (21:41 Uhr) |
 |---|---:|---:|
-| Faktorrest in USD je SPX-IV-Punkt | −0,92 | −0,56 |
-| Rest relativ zum Index-Vega | −0,030 % | −0,018 % |
-| Roh-Vega in USD | +2.158,87 | +2.042,91 |
-| Stress-Vega in USD | −36,10 | −27,26 |
-| Theta in USD je Tag | −2.050,21 | −2.112,80 |
-| Korrelation mit SPX im 20-Tage-Fenster | 0,980 | 0,986 |
-| Annualisierter Tracking Error im Kontrollfenster | 7,2 % | 7,5 % |
-| Spreads für Hin- und Rückweg in USD | 16.823 | 17.167 |
+| Paare | 51 | 51 |
+| Abdeckung des Top-50-Gewichts | 100 % | 100 % |
+| ρ implizit (0,5-Delta) | 23,95 % | 24,19 % |
+| COR1M · COR3M · VIX | 23,75 · 20,48 · 24,09 | 24,00 · 20,55 · 24,17 |
+| ρ realisiert 21 T · 63 T | 28,47 % · 22,31 % | 28,47 % · 22,31 % |
+| ρ_BE nach Kosten (0,9σ · 1,1σ) | 19,73 % (11,39 · 25,90) | 19,86 % (12,22 · 25,52) |
+| Kosten bis Verfall | 4.700 $ | 4.840 $ (Spreads 3.770, Hedge 1.070) |
+| E[P&L] bei ρ_f: Basis · 0,9σ | −9.741 $ · −15.421 $ | −9.635 $ · −14.738 $ |
+| Signal | Kein Signal (Daten): Quartalsdatei fehlte beim Scan | **Kein Einstieg** |
+| Vega-Rest · Theta | +3 $ (+0,08 %) · −1.138 $/Tag | +13 $ (+0,38 %) · −1.001 $/Tag |
+| Delta 1 %: ohne · mit Hedge | +1.174 $ · +30 $ | +14 $ · +112 $ |
+| Dauer | 546 s | 532 s |
 
-Der Zehnerkorb bleibt voreingestellt. Er hatte in der Momentaufnahme einen geringeren Tracking Error und geringere Spreadkosten. Die 15er-Variante erreichte eine leicht höhere Korrelation und ein geringeres Gewicht des größten Einzeltitels. Gegenüber dem Zehnerkorb entfällt SBUX. Hinzu kommen VZ, DIS, NKE, WMT, UBER und PLTR.
+Der Hedge-Rest von +112 $ kommt fast ganz vom Index: Zwei Short-Straddles haben ein Delta von 1,6 SPX-Einheiten, ein MES deckt 5 ab. Ein ganzer MES würde den Rest vergrößern.
 
-### Strengere Aktien-OI-Grenzen
+Risiko des Buchs aus Scan 2 (Sticky Strike, ohne Hedge, vor Spreads): Korrelation +10 Punkte −10.389 $, +25 Punkte −23.753 $, SPX +10 % bei unveränderten Aktien −74.850 $, sieben Tage Zeitablauf −7.233 $. Nach −10 % aller Kurse ist das Buch mit +1.227 $ je Volapunkt netto long Vega.
 
-Der Vergleich im Dialog **Kosten & OI** verwendet die IB-Aufnahme um 13:41:02 Uhr und die darin enthaltenen Strikes. Für den Zehnerkorb blieben von 36 Kombinationen fünf übrig, für den 15er-Korb zwei. Die SPXW-Untergrenze beträgt stets 500 je Leg. Die Spreads gelten für Hin- und Rückweg. Der Tracking Error ist auf ein Jahr hochgerechnet.
+## 4. IV-Abgleich: warum er knapp scheitert
 
-| Aktien-OI ab | Spread bis | Kleinstes Aktien-OI | SPX-Korrelation 20 Tage | Tracking Error | Faktorrest | Stressrest | Spreads in USD |
-|---:|---:|---:|---:|---:|---:|---:|---:|
-| 500 | 12 % | 552 | 0,9803 | 7,22 % | −0,030 % | −1,16 % | 16.823 |
-| 1.000 | 12 % | 1.560 | 0,9800 | 8,55 % | −0,064 % | +1,22 % | 17.716 |
-| 2.000 | 12 % | 2.151 | 0,9770 | 11,79 % | −0,088 % | +2,03 % | 16.690 |
-| 3.000 | 12 % | 3.088 | 0,9753 | 11,86 % | +0,020 % | +2,69 % | 16.764 |
-| 500 | 10 % | 552 | 0,9478 | 14,19 % | −0,065 % | +5,99 % | 13.836 |
+Drei Probeläufe zwischen 20:50 und 21:01 Uhr lagen mit 95-%-Quantilen von 0,86, 0,81 und 0,84 Punkten innerhalb der Grenze (164 bis 286 Legs). Scan 2 verfehlt sie mit 1,08 knapp. Die größten Abweichungen:
 
-Mit 2.000 OI kommen TSLA und PLTR anstelle von MS und LRCX in die Auswahl. Die geschätzten Kosten sinken um 133 USD und der Tracking Error steigt um 4,57 Prozentpunkte. Für die günstigste Variante in der letzten Zeile erscheinen zwei Risikohinweise. Die unmittelbare Übernahme ist gesperrt. Die Wahl der 2.000er-Grenze in einem separaten Datenordner blieb mit unabhängigem SPXW-Minimum von 500 über den Neustart erhalten. Die unabhängige Gegenrechnung bestätigte den Faktorrest von −2,73355 USD je Punkt.
+| Titel | Strike | Recht | eigene IV | IB-IV | Abstand |
+|---|---:|---|---:|---:|---:|
+| ABBV | 280 | Call | 30,47 % | 27,05 % | +3,42 |
+| CAT | 530 | Call | 46,84 % | 45,19 % | +1,64 |
+| DIS | 135 | Put | 24,48 % | 22,93 % | +1,56 |
+| ABBV | 290 | Put | 27,50 % | 26,04 % | +1,46 |
+| ABBV | 290 | Call | 27,43 % | 26,04 % | +1,39 |
 
-## Gegenprobe mit historischen IV-Bewegungen
+Die wahrscheinliche Ursache ist eine Modellgrenze: Die eigene Rechnung ist europäisch (Black-76 auf dem Parity-Forward), Aktienoptionen sind amerikanisch. Der ABBV-Call 280 liegt im Geld. Fällt ein Dividendentermin vor den Verfall, hat die vorzeitige Ausübung einen Wert, den das europäische Modell der IV zuschlägt. **Nicht geprüft** ist, ob ABBV vor dem 15.01.2027 ex Dividende geht. Der Parity-Forward preist bis Verfall 0,90 $ ein (0,31 % des Kurses). Über alle Titel streut diese Größe aber um etwa ±0,2 %, als Beleg reicht sie nicht. Ein Zeitversatz zwischen Aktienkurs und Optionsquote ist als zweite Ursache nicht ausgeschlossen. Für die Korrelation zählt die 0,5-Delta-IV, die an beiden Rechten aus dem Smile kommt. Ein Titel mit Ex-Tag vor Verfall wird bisher nicht markiert.
 
-Prüffenster vom 13. November bis 11. Dezember 2026, 20 Änderungen nach 100 Anpassungstagen. Die Beträge gelten für kontinuierliche Regeln auf demselben heutigen Zehnerkorb. Der Rest in dieser Tabelle ist die Steigung der modellierten IV-Tagesergebnisse gegenüber der SPX-IV-Änderung. Er unterscheidet sich vom aktuellen gerundeten Faktorenrest.
+## 5. Datenqualität der IB-IV und Faktor-Diagnose
 
-| Skalierung | Rest in USD je Punkt | RMS in USD pro Tag | Schwächster IV-Tag in USD |
-|---|---:|---:|---:|
-| Empirisches IV-Beta | −42 | 5.174 | −12.864 |
-| Relative IV-Gewichtung | −2.297 | 8.053 | −18.716 |
-| Roh-Vega | −1.186 | 5.237 | −12.658 |
+Geprüft wurden sechs Paare mit eigenem Cboe-Index über 250 Handelstage. Ergebnis im Einzelnen: [Modell.md, Abschnitt 8](./Modell.md#8-datenqualität-der-ib-iv-und-faktor-diagnose).
 
-Das Faktorverfahren reduzierte hier das lineare SPX-IV-Risiko. Der schwächste IV-Tag war etwas schlechter als bei reinem Roh-Vega. Im 15er-Korb war auch der RMS des Faktorverfahrens höher als beim Roh-Vega. Die aktuelle Titelauswahl und das kurze Kontrollfenster verhindern eine allgemeine Aussage über die beste Handelsregel. Ein historischer Backtest mit den damals gültigen Indexmitgliedern, tatsächlichen Optionspreisen und dynamischem Hedge wurde nicht unterstellt.
+- Die drei erwarteten Fehltage sind markiert: AMZN 20.11. (−12,4 Punkte), AAPL 05.11. (−5,8), GOOGL 10.12. (−7,3).
+- Von 51 Markierungen seit Oktober liegen 48 im Minus. Nur 16 fallen auf die sechs Tage der Kalenderregel (SPX −1,5 % oder schwächer). Für Titel ohne Cboe-Referenz bleibt die Bereinigung deshalb unvollständig.
+- Fehlalarme vor Oktober: 0,7 % bei SPX, AMZN, GS und IBM. AAPL kommt auf 5,9 % (8 von 135 Tagen), GOOGL auf 4,4 % (6 von 136). Die Regel wurde danach nicht angepasst.
+- Faktor-Rest des vega-neutralen Buchs: −885 $ je SPX-Volapunkt (−26,7 % des Index-Vegas), 90-%-Band −1.438 bis −350 $ (−43 % bis −11 %). Ohne Bereinigung −1.192 $ (−36 %).
 
-### Rollierende Auswahl über sieben Fenster
+## 6. Quartalstermine
 
-Vom 26. Mai bis zum 11. Dezember 2026 sind sieben disjunkte Testfenster mit insgesamt 140 Tagesänderungen auswertbar. Für beide Größen traten keine Lücken auf. Jedem Fenster gingen jeweils 100 Trainingsänderungen voraus. Die Regeln verwenden die heutige Index-Vega-Skalierung und die heutigen Liquiditätsfilter. Der Mittelwert der schwächsten sieben IV-Tage wird pro Methode separat gebildet.
+Die Quartalsdatei vom 14.12. enthält 50 Zeilen mit je zwei Quellen. Meist sind das die Pressemitteilung beim Unternehmen oder bei der SEC und ein Kalender von Nasdaq/Zacks oder TipRanks.
 
-| Aktien | Regel | Steigung USD je Punkt | RMS pro Tag USD | Schwächster Tag USD | Ø untere 5 % USD |
-|---:|---|---:|---:|---:|---:|
-| 10 | Faktor-Vega | −81 | 3.781 | −12.864 | −8.493 |
-| 10 | Relative IV | −2.335 | 4.162 | −18.716 | −11.274 |
-| 10 | Roh-Vega | −1.213 | 3.199 | −12.658 | −7.846 |
-| 15 | Faktor-Vega | −40 | 4.013 | −13.241 | −8.999 |
-| 15 | Relative IV | −2.363 | 4.210 | −19.016 | −11.449 |
-| 15 | Roh-Vega | −1.200 | 3.269 | −12.894 | −8.032 |
+- 4 Titel mit bestätigtem Termin vor Verfall, gesperrt: MU 17.12. (nach Börsenschluss), JPM und WFC 14.01., BAC 15.01. (je vor Börsenbeginn).
+- 1 Titel ungeprüft, gesperrt: UNH. Der Termin ist nicht angekündigt, frühere Q4-Berichte kamen zwischen dem 12. und 16. Januar.
+- 45 Titel ohne Termin bis Verfall. Nur bei GS (19.01.) und JNJ (26.01.) ist der nächste Termin vom Unternehmen angekündigt. Bei 43 Titeln stützt sich „kein Termin vor Verfall“ auf eine Kalenderschätzung für den nächsten Termin. Am knappsten ist NFLX: geschätzt 19.01., vier Tage nach Verfall. Eine frühere Ankündigung würde den Titel betreffen.
 
-Das empirische Faktor-Vega hatte in beiden Größen die geringste lineare SPX-IV-Abhängigkeit über alle Testtage. Roh-Vega erreichte den niedrigeren RMS und kleinere Verluste an den schwächsten Tagen. Beim Faktorverfahren schwankte die Steigung einzelner Zehner-Fenster zwischen rund −965 und +296 USD je Punkt. Ein kleiner Gesamtwert garantiert keine stabile Absicherung. Der Rückblick misst nur die linearen IV-Beiträge. Er lässt keine Aussage über realisierte Handelsergebnisse zu.
+Die Quartalsdatei liegt nur lokal und ist nicht Teil des Repos.
 
-## IB-Neubewertung
+## 7. Abnahme-CLI
 
-Für alle 22 Serien wurde über IB `calculateOptionPrice` jeweils der Basiswert der Option und die geschockte Bewertung bestimmt. Der Broker berechnet auch den Referenzfall neu. Deshalb weicht sein Ausgangs-Vega vom Tick-13-Stand ab. Bei einem isolierten Schritt des regulären IV-Faktors von +1 bzw. −1 Punkt ergaben sich ungefähr −12 bzw. −27 USD Modell-P&L vor Kosten. Das so neu berechnete Faktor-Vega nach dem Schritt verließ bereits das Zielband.
-
-Ein weiterer Durchlauf am 13. Dezember um 12:18:55 Uhr Berliner Zeit verwendete −5 % bei allen Kursen und +8 Punkte SPX-IV. Die Aktien-IV folgte den Stress-Betas. Gerundet ergab sich folgende Zerlegung.
-
-| Komponente | USD |
-|---|---:|
-| Kursbewegung allein | −32.159 |
-| IV-Bewegung allein | −1.274 |
-| Wechselwirkung | +10.098 |
-| **Gesamtergebnis vor Kosten** | **−23.335** |
-| Näherung aus anfänglichem Delta und Vega | −35.934 |
-| Abweichung zur vollständigen IB-Rechnung | +12.599 |
-| Theoretischer statischer Delta-Ausgleich | +36.262 |
-| Ergebnis mit Ausgleich vor Kosten | +12.927 |
-| Ergebnis mit Ausgleich nach Optionsspreads | −3.896 |
-
-Das reguläre Faktor-Vega der IB-Neubewertung stieg von rund +11,05 auf +705,98 USD pro Punkt und damit von +0,37 % auf +35,70 % des jeweiligen Index-Vegas. Die angenommene einmalige Delta-Gegenposition basiert auf den ursprünglichen IB-Ticks. Sie neutralisiert diese Vega-Drift nicht. Der Szenariotest ist keine Schätzung von Ausführungsqualität oder Eintrittswahrscheinlichkeit.
-
-
-Die ergänzende Stückzahlrechnung am selben Tag um 12:26:17 Uhr hat die nach dem Schock von IB gelieferten Vegas eingesetzt. Beim selben Szenario ergab sich ein Rest von +35,71 %. Die rechnerische Anpassung um insgesamt 76 Einzelkontrakte ergab −0,02 % Rest bei rund 2.285,50 USD einmaligen halben Ausgangsspreads. SPXW, AAPL, NVDA, MS, CSCO, UNH und SBUX lagen danach außerhalb des 5-%-Bereichs. Die Mengenrechnung belegt damit nur den Anpassungsbedarf bei fixierten Strikes. Sie ist keine handelbare Anschlussposition.
-
-## Verfallsvergleich mit dem gewählten Zehnerkorb
-
-Für die fünf gemeinsamen Termine im Suchfenster wurden zunächst bis zu 24 SPXW-Strikes und dann bis zu sieben Strikes pro Aktie nach vorliegendem Open Interest durchsucht. Die Spalten „Aktien“ zählen die heutigen zehn Korbnamen. Die Zahl ist kein Nachweis eines vollständigen alternativen Baskets. Die Strike-Auswahl kann sich ändern, wenn zusätzlich Spreads und Modellwerte vorliegen.
-
-| Termin | SPXW-Strike | Call-OI | Put-OI | Aktien ab 500 je Leg | Kein auswertbares Paar |
-|---|---:|---:|---:|---:|---:|
-| 31.12.2026 | 7.000 | 12.030 | 23.066 | 3 / 10 | 0 |
-| 08.01.2027 | 7.350 | 3.295 | 12.716 | 1 / 10 | 0 |
-| **15.01.2027** | **7.300** | **1.121** | **913** | **10 / 10** | **0** |
-| 22.01.2027 | 7.400 | 622 | 792 | 1 / 10 | 0 |
-| 29.01.2027 | 7.300 | 1.492 | 2.962 | 0 / 10 | 5 |
-
-Die Wahl des 15. Januar berücksichtigt damit die Abdeckung beider Seiten. Am 31. Dezember hat der Index deutlich mehr OI, bei den ausgewählten Aktien reichen die erfassten Serien aber nur in drei Fällen. Ein früherer vollständiger Scan dieses Dezember-Termins ergab ebenfalls zu wenige Namen nach Spread- und OI-Filtern.
-
-## Review und technische Prüfung
-
-Vier fachliche Runden mit Gemini 4 Neon behandelten die Aufteilung von Daten und Risikorechnung, ein konstruiertes Beispiel zur ganzzahligen Neutralisierung, Ausfälle und Persistenz sowie die Grenzen des statischen Delta-Ausgleichs und der historischen Gegenprobe. Die automatische Freigabeprüfung blockierte die Übermittlung privaten Projektquelltexts an den externen Dienst. Die Reviews arbeiteten mit Beschreibungen und fiktiven Fällen. Die Prüfung des konkreten Quelltexts und der IB-Werte erfolgte lokal.
-
-- Jeweils 69 Tests waren erfolgreich im Debug-Build, im Release-Build und im Release-Build mit allen Features. Sie prüfen unter anderem Einheiten, Vorzeichen, Ganzzahlen, Kapazitätsgrenzen, die Trennung von Schätz- und Kontrollfenster, Kurs- und IV-Schocks, Datenmodi, verkürzte Sitzungen, das Veralten der Kurse und das Wiederherstellen der festgelegten Mengen. Ein beschädigter Speicherstand oder nicht zusammengehörige Scan- und Modelldaten dürfen beim Öffnen keinen neuen Korb erzeugen. Die 24 Tests der Anwendung liefen zusätzlich 20-mal mit 16 Testthreads. Die separate TWS-Prüfung benötigt eine angemeldete Sitzung und ist in den 69 Tests nicht enthalten.
-- Im Test mit 505 synthetischen, zulässigen Kandidaten hielt der 15er-Korb die Sektor-, Gewichts- und OI-Grenzen sowie das Faktorband ein. Ein weiterer Test stellte bei ansonsten identischen Kurs- und IV-Reihen sicher, dass höheres OI auf beiden Seiten den Ausschlag gibt. Das ist ein Funktionstest. Die tatsächliche IB-Auswahl erfolgte auf der konfigurierten Liste mit 80 Aktien.
-- Die unabhängige [Rust-Kontrollrechnung](../examples/audit.rs) verknüpft die gespeicherten ConIDs mit den Rohfeldern. Sie berechnet Kovarianzen schrittweise, prüft die realisierte Korrelation über alle Aktienpaare und bewertet den Einstieg direkt zu Geld und Brief. Sie gleicht beide IV-Betas, die Vorzeichen, die Kosten, das Delta, Gamma, Theta und Vega, die Korrelationen und den Tracking Error mit dem Dashboard ab. Das Ergebnis der Finder-Aufnahme beträgt −0,91757 USD Faktorrest und 7,221 % annualisierter Tracking Error. Auch die Neuberechnungen mit zehn und 15 Titeln in beiden Richtungen stimmten überein. Dieser Test prüft die Arithmetik bei gegebenen Titeln und Stückzahlen.
-- Der Test des nativen Fensters übergibt Maus- und Tastatureingaben an egui und erfasst die Ausgabe des Metal-Renderers. Er deckt die fünf Hauptansichten, den Wechsel auf 15 Titel, Long und Short, das Ausschließen und Wiederaufnehmen von AAPL, die Kontraktdetails, den Vega-Monitor, die Szenarien und die CSV-Daten ab. Die Prüfung umfasst 1.380 × 900 und 990 × 620 logische Punkte. Die lokale Bilddokumentation liegt unter `test-results/` und gehört nicht zum Paket.
-- Mit einer separaten Liste aus 18 Symbolen, darunter BRK.B und BF.B, wurden Eingabe, Speichern, Neustart und IB-Scan geprüft. Die Branchen stammten in diesem Test aus den IB-Kontraktdaten.
-- Ein abgebrochener Scan und die echte IB-Abfrage für den nicht gelisteten Sonntag, 27. Dezember 2026, ließen die gespeicherte Aufnahme und die festen Mengen unverändert. Die Tests simulierten auch die Rückkehr einer verspäteten Antwort, während schon ein anderer Korb aktiv war.
-- Die native IB-Neubewertung von 22 Serien am 13. Dezember um 13:25 Uhr ergab für denselben Stressfall −23.337,06 USD vor Kosten. Die Neuabfrage beim Broker lieferte leicht abweichende Basis- und Schockpreise. Die Terminprüfung fand fünf gemeinsame Termine. Der Aktien-OI-Abgleich für den 15. Januar bestätigte zehn von zehn Namen.
-- Beim gesonderten **Offline-Test** wurde nur das SPXW-Vega künstlich bewegt und ein Paket unterbrochen. Der Monitor zeigte 59 vollständige Messungen, davon 24 außerhalb des Zielbands. Der Verlauf ließ die Verbindungslücke offen. Bei −5,613 % Rest ergab die theoretische Anpassung um 18 Einzelkontrakte einen Rest von −0,065 % und geschätzte 524,50 USD einmalige Spreadkosten. Die 22 ursprünglichen Serien und alle Mengen blieben unverändert. Der Testmodus ist in der Finder-App nicht enthalten.
-
-### Anpassung beim simulierten Vega-Schock
-
-Im selben Test bei −5,613 % Faktorrest bleiben die Serien und die Indexmenge fest. Die drei Vorschläge verwenden echte Ausgangsspreads aus der IB-Aufnahme und eine künstliche Veränderung des Index-Vegas. Die Kosten gelten einmalig für den Mengenwechsel.
-
-| Methode | Geänderte Einzelkontrakte | Einmalige Spreads | Neuer Faktorrest | Stressrest | Gewichtsabstand |
-|---|---:|---:|---:|---:|---:|
-| Spreadkosten | 14 | 291,00 USD | −0,921 % | +0,57 % | 4,00 % |
-| Halbes Band | 12 | 317,00 USD | −0,433 % | +1,90 % | 3,92 % |
-| Zielgewichte | 18 | 524,50 USD | −0,065 % | −0,87 % | 2,64 % |
-
-Die kostengünstigste gefundene Änderung spart gegenüber der Neugewichtung 233,50 USD. Der Rest liegt dabei deutlich näher am Rand des Bands. Keine der beiden Kostensuchen erreichte das Knotenlimit. Ein zusätzlicher Test verglich 180 kleine Suchprobleme mit der vollständigen Aufzählung aller Mengen. Die angezeigten Mengen werden erneut überprüft. Bei höheren Spreads oder abweichenden Mengen wurde die Anpassung in den Tests blockiert.
-
-### Zusätzliche Abnahme der Version 0.3.0
-
-- 15 native Offline-Abläufe führten zu 65 Bildschirmaufnahmen. Weitere zwei native Starts testeten den tatsächlich geschlossenen TWS-Port. Ein leerer Datenordner zeigte die Verbindungsanleitung. Beim Schnellabruf mit vorhandener Aufnahme wechselte die Anzeige ins Archiv. Die Referenzkurse und Mengen blieben unverändert.
-- Das Sitzungsprotokoll des simulierten Vega-Schocks enthält 35 Messungen im Band, 24 außerhalb und einen Fehler. Die 18 CSV-Felder wurden für alle 60 Einträge geprüft. Die fehlenden Risikoangaben blieben leer. Der erste gültige Abruf nach dem Fehler markierte die Lücke. Beide Fenstergrößen erzeugten identische Dateien. Das entspricht 59,3 % im Band unter den vollständigen Paketen dieses absichtlich gestörten Beispiels. Der Wert beschreibt keine tatsächliche IB-Sitzung.
-- Ein Zeittest mit künstlichen Daten deckte 2.925 Abrufe im Abstand von acht Sekunden über eine reguläre US-Sitzung ab. Das Protokoll erfasste 2.923 gültige Pakete, zwei aufeinanderfolgende Fehler, eine Lücke und eine Erholung. Der Chart behielt 60 Werte. Tageswechsel in New York, Modellwechsel und die Obergrenze von 8.192 Einträgen wurden separat getestet.
-- Der [lokale Protokolltest](../tests/common/loopback.rs) benutzt den echten Rust-Client und ein ausschließlich für Tests gebautes TWS-Gegenstück auf einem temporären lokalen Port. Über die Nachrichten der API-Version 228 wurden die Kalender für 11 und 16 Basiswerte, die OI-Seite, die Typfolge 1 → 2 → 1 und die 22 bzw. 32 konkreten Serien kontrolliert. Ein verzögerter Feed wurde abgewiesen. Die Bewertung bis zur Modell-P&L nach Spreads stimmte mit den vorgegebenen Testkursen überein. Für die Schockzerlegung liefen 88 Preisberechnungen für 22 Serien und vier Preisstände. Alle Daten dieses Protokolltests waren synthetisch.
-- Im Vorschautest fehlte MS absichtlich im Folgescan. Vor und nach dem Verwerfen blieben 81 Kontraktpaare in der isolierten Datei. Erst die Übernahme schrieb 80 Paare. Die Vorschau wies 78 geänderte Einzelkontrakte und 2.059,50 USD geschätzte Spreads aus. Ein geänderter Port beim Neustart löste keinen automatischen Vollscan aus.
-- Für die **Modell-P&L** wurden Preise und IV in separaten Kopien synthetisch verschoben. Beim Zehnerkorb ergaben sich −4.222,12 USD zum Mid und −21.188,12 USD nach Spreads. Beim 15er-Korb waren es −1.915,26 und −19.252,26 USD. Die Vergleichsfelder blieben vor dem zweiten Paket leer, der Theta-Beitrag bei Frozen offen. Die Exporte wurden auf 27 Felder je Positionszeile bzw. 30 Felder je Leg geprüft.
-- Die Eingabe akzeptierte TWS-Aktien und zeigte bei unpassendem Format einen Fehler. Die Watchlist-Datei enthielt genau 22 bzw. 32 eindeutige ConIDs ohne Mengen und Seiten. Es wurde keine Watchlist in der Benutzer-TWS verändert. Die Übernahme in die TWS selbst wurde nicht getestet.
-- Die Warnlogik für Fokusverlust läuft unabhängig vom Zeichnen der Oberfläche. Der Test prüft die Reihenfolge von Bandverletzung, veralteten Kursen, Feed-Fehler und Wiederkehr vollständiger Daten. Eine echte Aufmerksamkeitsmeldung im Dock bei einem Live-Ausfall steht noch aus.
-
-Für eine lokale Wiederholung der Auswertungen genügt die gespeicherte IB-Datei.
+`examples/acceptance.rs` prüft auf demselben Rechenweg wie die App und schreibt nur nach `local/acceptance/`:
 
 ```sh
-scan="$HOME/Library/Application Support/Dispersion SPX/local/latest.json"
-cargo run --release --locked --example audit -- "$scan"
-cargo run --release --locked --example liquidity -- "$scan"
-cargo run --release --locked --example walk -- "$scan"
+DISPERSION_HOME=… cargo run --release --example acceptance -- check [scan.json] [--neu]
+DISPERSION_HOME=… cargo run --release --example acceptance -- reprice
+DISPERSION_HOME=… cargo run --release --example acceptance -- monitor 60
 ```
 
-## Einzelprüfung der TWS-Abonnements in der ersten Prüfrunde
+`check` legt das Modell samt Start-Hedge fest. `reprice` vergleicht die IB-Neubewertung (`calculateOptionPrice`) für Spot ±1 % und ±5 %, IV ±1 Punkt und −5 % mit +8 Punkten je Leg, je Seite und netto. `monitor` misst Zeitabdeckung, größte Lücke und Versatz. Der Probelauf von `check` auf Scan 2 ergab das Bild aus Abschnitt 2: Bis auf den IV-Abgleich ist alles bestanden.
 
-Ein zusätzlicher [TWS-Integrationstest](../tests/common/tws.rs) abonnierte für beide Größen die tatsächlichen Serien anhand ihrer ConIDs. Er verlangte die Modusbestätigung vor dem Auslesen des OI, löste das Abonnement und holte anschließend die eingefrorenen Modellwerte und Quotes. Am Sonntag um 13:57 Uhr ergab sich folgender Stand.
+## 8. Live-Abnahme am 15.12.2026 (ausstehend)
 
-| Korb | Regulärer OI-Abruf | Frozen-Quotes und Tick 13 | Zusammen | Übereinstimmung mit der Finder-Aufnahme |
-|---|---:|---:|---:|---:|
-| 10 Aktien und SPXW | 2,00 s | 2,72 s | 4,72 s | 22 / 22 Serien |
-| 15 Aktien und SPXW | 2,64 s | 4,38 s | 7,03 s | 32 / 32 Serien |
+| Zeit (Berlin) | Schritt | bestanden, wenn |
+|---|---|---|
+| vor 15:30 | Gewichte (Stand 11.12.) und Quartalsdatei im Datenordner, Prüfdatum der Quartalsdatei aktuell | Signal nicht durch Eingangsdaten gesperrt |
+| 15:45 | IB-Scan, danach `acceptance check` und Audit (`export`, `audit.py --selftest`) | Audit 0 Abweichungen; IV-Median ≤ 0,3 und 95 % ≤ 1,0; COR1M-Abstand in [−2,43; +1,79]; |Δ| ≤ 0,10; Hedge-Rest im Rahmen; Vega-Rest ≤ 2 % |
+| 16:00–17:00 | `acceptance monitor 60` | Zeitabdeckung ≥ 90 %, größte Lücke ≤ 60 s, Versatz ≤ 12 s |
+| 17:00 | `acceptance reprice` | je Leg 2 % oder 5 $, je Seite 2 % oder 25 $, netto 2 % oder 50 $ |
+| 18:30 und 21:30 | neuer Scan mit `check` | COR1M-Abstand im Band; um 21:30 Hedge-Rest gegen den Start-Hedge berichtet |
+| nach 22:00 | Frozen-Lauf: Scan und `reprice` auf eingefrorenen Kursen | Signal „Kein Signal (Daten)“ wegen Frozen; Neubewertung wie oben |
 
-Die Übereinstimmung umfasst Open Interest, Geld- und Briefkurs, IV, Delta, Gamma, Theta und Vega. Beide Körbe enthalten gemeinsame Serien. Jeder Testlauf misst seinen eigenen Abruf. Bei offener gemeinsamer Sitzung verwendet der Test die reguläre Live-Abfrage und kontrolliert den Zeitversatz. Er schreibt keine Aufnahme und sendet keine Orders.
+Die Ergebnisse folgen hier, auch Fehlschläge.
 
-```sh
-DISPERSION_CAPTURE="$HOME/Library/Application Support/Dispersion SPX/local/latest.json" \
-cargo test --release --locked --lib tws_readonly -- --ignored --nocapture
-```
+## 9. Offene Punkte
 
-## Erststart und echte IB-Scans der ersten Prüfrunde
-
-Die native App startete im Finder mit leerem Datenordner. Der erste vollständige Scan an der lokalen TWS endete nach 326 Sekunden um 13:41:02 Uhr Berliner Zeit. Die App speicherte SPXW und 80 Aktienpaare ohne fehlenden Basiswert unter `~/Library/Application Support/Dispersion SPX/local/`. 17 Aktien erfüllten die Filter. Die elf gewählten Positionen stimmten in Kontraktkennungen und Mengen mit dem isolierten Starttest um 13:24:45 Uhr überein.
-
-In den Wiederholungsläufen wechselte bei QCOM beziehungsweise TMUS der ausgewertete Strike gegenüber dem Scan um 12:15:02 Uhr. Beide Titel lagen in allen verglichenen Fällen über dem Spreadlimit und wurden nicht gewählt. Die erfolgreiche Gegenprobe der Positionen belegt daher keine identische Reproduktion aller Kandidaten.
-
-Der letzte vollständige Erststart des nativen Testbuilds nach der Umstellung auf ausdrücklich bestätigten Datenmodus für das Open Interest dauerte 329 Sekunden und endete um 14:04:04 Uhr. Von 81 Basiswerten lieferten alle ein vollständiges Paar. 17 Aktien passierten die Filter. Bei den 22 ausgewählten Serien stimmten ConID, Strike, Menge und sämtliche Leg-Felder bis auf die jeweilige Abrufzeit mit dem gespeicherten Finder-Stand überein. Die unabhängige Gegenrechnung war für beide Korbgrößen identisch.
-
-## Paketprüfung 0.3.0
-
-Das [Mac-Paket](../release/Dispersion-SPX-macOS-arm64.zip) enthält die App, eine Startanleitung, die Aktienliste, den Client-Vergleich und die Modellbeschreibung. Nach dem Entpacken wurden die Dateien byteweise verglichen. Die lokale Codesignatur und die [SHA-256-Datei](../release/Dispersion-SPX-macOS-arm64.zip.sha256) wurden geprüft. Zum Nachprüfen genügt im Verzeichnis `release` der Aufruf `shasum -c Dispersion-SPX-macOS-arm64.zip.sha256`. Im Archiv befinden sich keine IB-Aufnahmen. Die App ist ad hoc signiert und nicht von Apple notarisiert.
-
-Die entpackte App und die App in `release/` wurden jeweils über den Finder mit dem gespeicherten Stand neu geöffnet. Beide zeigten die zehn Aktien, zwei SPXW-Straddles und den unveränderten Faktorrest an. Die Prüfsumme der gespeicherten Aufnahme blieb gleich. Die Mach-O-Datei für Apple Silicon verwendet AppKit und Metal. Im nativen Abhängigkeitsbaum und in den verknüpften Frameworks fand sich keine Browser-Engine. Im laufenden Prozess war kein TCP-Listener geöffnet.
-
-Für den Starttest des ZIP wurde die App mit `--offline` geöffnet. Der normale Release startete im Frozen-Modus. Bei einem separaten Test mit über `DISPERSION_HOME` umgeleitetem Datenordner auf der externen SSD blieb der Systemaufruf zum Öffnen der Datei hängen. Der Testprozess wurde beendet. Die reguläre Speicherung in `~/Library/Application Support/Dispersion SPX/local/` funktionierte in beiden Fällen. Der externe Ordner ist für den Betrieb der Finder-App nicht erforderlich.
-
-## Noch ausstehende Intraday-Abnahme
-
-Zum Prüfzeitpunkt war die gemeinsame US-Sitzung geschlossen. Der echte Live-Abruf von 22 beziehungsweise 32 Serien innerhalb des 12-Sekunden-Fensters und die Wiederverbindung nach einem tatsächlichen Ausfall während der Sitzung sind offen. Die Zustands- und Ereignistests prüfen die Programmlogik dafür. Sie können weder Datenabonnements noch die künftige Latenz der TWS bestätigen.
+- IV-Abgleich verfehlt das 95-%-Ziel knapp, vermutlich wegen amerikanischer Ausübung (Ursache nicht belegt). Eine Markierung für Titel mit Ex-Tag vor Verfall fehlt.
+- Die Erweiterung des Loopback-Tests auf alle Scan-Pfade ist nicht umgesetzt. Die Quelltextprüfung deckt die Aufrufe ab, nicht das Verhalten am Protokoll.
+- Fehlalarmrate der Qualitätsprüfung bei AAPL und GOOGL über dem Ziel. Die Kalenderregel erfasst nur einen Teil der fehlerhaften Tage.
+- Quartalstermine für 43 Titel aus Kalenderschätzungen.
+- Keine Prüfung der Signalregel über die Zeit (kein Backtest). Die COR1M-Studie ist eine Benchmark.
+- Geheimnisprüfung mit gitleaks vor der Veröffentlichung steht aus.

@@ -1,6 +1,6 @@
 # IB-Schnittstelle für das Dispersion Desk
 
-**Entscheidung vom 13. Dezember 2026**  
+**Entscheidung vom 13. Dezember 2026** (Version 0.3.0; die Messungen unten gelten für diesen Stand. Seit 0.4.0 wählt die App Strikes nahe Delta null statt nach Open Interest, die Strikes 7100 und 7300 sind daher Geschichte.)  
 Für dieses Projekt läuft [rust-ibapi 6.2.0](https://docs.rs/ibapi/6.2.0/ibapi/) direkt im Rust-Prozess. Die Gegenprobe mit [ib_async 3.1.0](https://pypi.org/project/ib_async/3.1.0/) bestätigt dieselben Marktdaten an derselben TWS. Ein zusätzlicher Python-Dienst mit separater Fehlerbehandlung und einem zweiten Paketbestand würde hier keinen Datenvorteil bringen.
 
 | Kriterium | rust-ibapi 6.2.0 | ib_async 3.1.0 |
@@ -40,13 +40,13 @@ Die Gegenprobe lief einmalig außerhalb des Programms. Die App nutzt ausschließ
 - Bei geschlossenem Markt lieferte Typ 1 das OI, für Bid/Ask kamen negative Platzhalter. [Typ 2](https://www.interactivebrokers.com/docs/tws-api/doc/md/delayed-data) lieferte die letzten verfügbaren Quotes und Modellwerte. Die beiden Schritte werden über denselben eindeutig qualifizierten Kontrakt verbunden. Ein solcher Stand bleibt als Frozen markiert.
 - [IBKR zur Optionskette](https://www.interactivebrokers.com/support/faq/content/download-option-chain-historical-data-47452646) erklärt, warum eine Strike-Liste zusammen mit einer Terminliste kein Nachweis einer konkreten Serie ist. [IB-Datenlimits](https://www.interactivebrokers.com/docs/tws-api/doc/md/market-data-limitations) und die gleichzeitig in TWS genutzten Marktdatenlinien können die Erfassung einschränken.
 
-- Die über [reqScannerParameters](https://www.interactivebrokers.com/docs/tws-api/doc/market-scanner/parameters) abgefragten 2.085.873 Bytes der lokalen TWS enthielten Beta-Felder zum S&P 500. In dieser Antwort fand sich kein Filter, der eine vollständige SPX-Mitgliederliste liefert. Die Titelliste ist daher Konfiguration. Unter **IB-Daten → Aktienliste** kann eine eigene Auswahl verwendet werden. Bei einem Kürzel pro Zeile stammt die Branche aus IB-ContractDetails. Im Test waren die IB-Basiswerte `BRK B` und `BF B` mit den Optionsklassen `BRKB` und `BFB` verbunden. Die Abfrage lässt sich über `cargo run --release --example universe_probe` wiederholen.
+- Die über [reqScannerParameters](https://www.interactivebrokers.com/docs/tws-api/doc/market-scanner/parameters) abgefragten 2.085.873 Bytes der lokalen TWS enthielten Beta-Felder zum S&P 500. In dieser Antwort fand sich kein Filter, der eine vollständige SPX-Mitgliederliste liefert. In 0.3.0 war die Titelliste deshalb Konfiguration. Seit 0.4.0 stammen Auswahl und Gewichte aus der importierten SPY-Bestandsdatei. Im Test waren die IB-Basiswerte `BRK B` und `BF B` mit den Optionsklassen `BRKB` und `BFB` verbunden. Die Abfrage lässt sich über `cargo run --release --example universe_probe` wiederholen.
 
 ## Aktuelle Kontrakte und Watchlists
 
 **Kurse laden** benutzt eine eigene Verbindung mit Client-ID 19620. Zuerst werden die IB-Handelsfenster aller festgelegten Basiswerte abgeglichen. In der gemeinsamen Sitzung verlangt der Monitor Typ 1 mit Kursen, OI und Modellwerten je Serie. Außerhalb der Sitzung kombiniert der Schnellabruf Typ 1 für das OI mit Typ 2 für die Quotes und Modellwerte. Jede Option ist über ihre ursprüngliche ConID, lokale Bezeichnung, Klasse, Verfall, Strike und Seite bestimmt. Das Ergebnis verändert weder die festgelegten Mengen noch den gespeicherten Scan.
 
-Der [TWS-Scanner](https://www.interactivebrokers.com/docs/tws-api/doc/market-scanner/understanding-market-scanners) liefert höchstens 50 Treffer pro Scan-Code. Die Antwort enthält Kontrakte. Sie belegt keine vollständige Indexzusammensetzung. Die eigene Aktienliste dient als Suchraum für die anschließende IB-Abfrage von Kontrakten, historischen Kursen und Volatilitäten, OI und Modellwerten.
+Der [TWS-Scanner](https://www.interactivebrokers.com/docs/tws-api/doc/market-scanner/understanding-market-scanners) liefert höchstens 50 Treffer pro Scan-Code. Die Antwort enthält Kontrakte. Sie belegt keine vollständige Indexzusammensetzung.
 
 Auch in der Antwort auf die Frage nach allen Mitgliedern eines Index und den Positionen eines ETF vom 23. April 2024 beschrieb [Interactive Brokers](https://www.interactivebrokers.com/campus/trading-lessons/requesting-market-data/) diese Daten als damals nicht per API verfügbar. Maßgeblich für diese App bleiben die aktuell abgefragten Scanner-Parameter der lokalen TWS. Ein vollständiger, zeitpunktgetreuer SPX-Bestand wurde im Test nicht ermittelt.
 
