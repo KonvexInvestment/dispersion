@@ -113,6 +113,62 @@ fn main() -> anyhow::Result<()> {
         "Kosten: Spreads {:.0} $, Hedge {:.0} $ über {} Handelstage",
         r.costs.spreads, r.costs.hedge, r.costs.days
     );
+    if let Some(q) = &r.quality {
+        println!("Datenqualität IB-IV gegen Cboe ({} Kalendertage):", q.calendar.len());
+        for c in &q.checks {
+            let recent: Vec<String> = c
+                .flags
+                .iter()
+                .filter(|f| f.date >= dispersion::quality::fault_start())
+                .map(|f| format!("{} {:+.1}", f.date.format("%d.%m."), f.deviation))
+                .collect();
+            println!(
+                "  {:<5} gegen {:<5} {} Tage, Fehlalarme vor Okt. {}/{} ({:.1} %), ab Okt. {} markiert: {}",
+                c.symbol,
+                c.reference,
+                c.days,
+                c.flagged_before,
+                c.tested_before,
+                100. * c.false_alarm_rate().unwrap_or(f64::NAN),
+                recent.len(),
+                recent.join(", ")
+            );
+        }
+    }
+    if let Some(f) = &r.factor {
+        println!(
+            "Faktor-Diagnose {}–{}: Rest {:+.0} $ ({:+.2} %), ohne Bereinigung {:+.0} $ ({:+.2} %), 90-%-Band {}",
+            f.first.map_or("–".into(), |d| d.to_string()),
+            f.last.map_or("–".into(), |d| d.to_string()),
+            f.residual,
+            f.pct(f.residual),
+            f.residual_all,
+            f.pct(f.residual_all),
+            f.band.map_or("–".into(), |(a, b)| format!(
+                "{:+.0} bis {:+.0} $ ({:+.2} bis {:+.2} %, {} Ziehungen)",
+                a,
+                b,
+                f.pct(a),
+                f.pct(b),
+                f.draws
+            ))
+        );
+        for l in &f.lines {
+            let e = |x: &Option<dispersion::factor::Estimate>| {
+                x.as_ref().map_or("–".into(), |e| {
+                    format!("β {:.2} ± {:.2} (n {})", e.beta, e.se, e.n)
+                })
+            };
+            println!(
+                "  {:<6} {:?} {:>3} Tage entfernt · bereinigt {} · alle {}",
+                l.symbol,
+                l.basis,
+                l.dropped,
+                e(&l.clean),
+                e(&l.all)
+            );
+        }
+    }
     for (row, h) in r.book.rows.iter().zip(&r.hedge.lines) {
         println!(
             "{:<6} K {:>8.2}  q {:>4}  IV {:>5.1} %  Δ-Straddle {:+.3}  Vega {:>8.0}  Hedge {:>6} {}",

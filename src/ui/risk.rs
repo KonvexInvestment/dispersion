@@ -26,7 +26,7 @@ impl Dashboard {
             ui,
             a,
             "Vega-Balance",
-            "Aktien und SPXW werden über ihr Faktor-Vega verglichen. Roh-Vega gilt nur für parallele IV-Bewegungen. Stress-Vega beruht auf Tagen mit steigender SPX-IV.",
+            "Mengen gleichen das Roh-Vega aus IB aus: Summe der Aktien-Straddles gegen den SPXW-Short. Der Faktor-Rest gewichtet jedes Aktien-Vega mit seinem IV-Beta zum SPX, geschätzt auf Tagen ohne bekannte IB-Datenfehler; das Band stammt aus einem Block-Bootstrap (5 Tage, 1.000 Ziehungen). Er ist Diagnose und ändert keine Mengen.",
         );
         let pass = b.pct.abs() <= s.plan.tolerance;
         let text = if pass { "Im Zielband" } else { "Ziel verfehlt" };
@@ -72,16 +72,26 @@ impl Dashboard {
                     if pass { TEXT } else { RED },
                 ),
                 ("Roh-Vega · alle IV +1 Punkt", cash(b.raw, 2), TEXT),
-                ("Stress-Vega · steigende SPX-IV", cash(b.stress, 2), TEXT),
                 (
-                    "IV-Betas · je ein Standardfehler",
-                    format!("±{}", usd(b.uncertainty)),
+                    "Faktor-Rest · IV-Betas, bereinigt",
+                    r.factor.as_ref().map_or("–".into(), |f| {
+                        format!("{}  ·  {} %", cash(f.residual, 0), signed(f.pct(f.residual), 1))
+                    }),
                     TEXT,
                 ),
                 (
-                    "Historisches IV-Restrisiko · RMS / Tag",
-                    usd(r.diag.factor_rmse),
+                    "90-%-Band · Block-Bootstrap",
+                    r.factor.as_ref().and_then(|f| f.band).map_or("–".into(), |(lo, hi)| {
+                        format!("{} bis {}", cash(lo, 0), cash(hi, 0))
+                    }),
                     TEXT,
+                ),
+                (
+                    "Faktor-Rest · ohne Bereinigung",
+                    r.factor.as_ref().map_or("–".into(), |f| {
+                        format!("{}  ·  {} %", cash(f.residual_all, 0), signed(f.pct(f.residual_all), 1))
+                    }),
+                    MUTED,
                 ),
             ],
         );
@@ -108,9 +118,12 @@ impl Dashboard {
                 ("Gamma · Bewegung 1 %", cash(b.gamma1, 0), TEXT),
                 ("Theta / Tag", cash(b.theta, 0), TEXT),
                 (
-                    "Implizite Korrelation · Verfalls-Proxy",
-                    pct(r.diag.implied),
-                    if r.diag.current_valid { TEXT } else { AMBER },
+                    "Implizite Korrelation · Top 50, 0,5-Delta",
+                    r.correlation
+                        .as_ref()
+                        .and_then(|c| c.implied)
+                        .map_or("–".into(), pct),
+                    TEXT,
                 ),
             ],
         );

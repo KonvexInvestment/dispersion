@@ -8,11 +8,14 @@ the Rust crate):
 - parity forward, Black-76 implied volatilities, smile and 0.5-delta IV,
 - implied correlation (Cboe convention) and its realized counterpart,
 - trading strike per name, basket, quantities (constraints), hedge,
-- spreads and hedging costs, break-even correlation and signal state.
+- spreads and hedging costs, break-even correlation and signal state,
+- data-quality flags of IB IV against Cboe indices, IV betas on cleaned
+  days and the block-bootstrap band of the factor residual.
 
 Every recomputed value is compared with the exported result. Exit code 0
 means all checks passed. `--selftest` additionally mutates the exported
-results (quantity, unit, missing member, swapped contracts, sign) and
+results (quantity, unit, missing member, swapped contracts, sign, IV,
+hedge, beta, quality flag) and
 requires each mutation to be caught.
 
 Usage: python3 -I scripts/audit.py local/audit.json [--selftest]
@@ -318,6 +321,113 @@ def break_even(corr, index_vega, basket, c, ratio):
     return rho, pnl
 
 
+# Data quality and factor diagnostic (src/quality.rs, src/factor.rs).
+QUALITY_PAIRS = [("SPX", "VIX"), ("AAPL", "VXAPL"), ("AMZN", "VXAZN"),
+                 ("GOOGL", "VXGOG"), ("GS", "VXGS"), ("IBM", "VXIBM")]
+FAULT_START = "2026-10-01"
+TRAIN_WINDOW = 120
+CLIP, SHRINK, MIN_DAYS, BLOCK, DRAWS, SEED = 6.0, 0.9, 20, 5, 1000, 0x5EED_2026_1215
+M64 = (1 << 64) - 1
+
+
+def quality_check(ivs, refs):
+    r = dict(refs)
+    spread = [(d, 100 * v - r[d]) for d, v in ivs if d in r]
+    flags, tested, flagged = [], 0, 0
+    for i in range(63, len(spread)):
+        w = np.array([x for _, x in spread[i - 63:i]])
+        m = float(np.median(w))
+        mad = float(np.median(np.abs(w - m)))
+        limit = 3 * 1.4826 * max(mad, 0.25)
+        d, x = spread[i]
+        hit = abs(x - m) > limit
+        if d < FAULT_START:
+            tested += 1
+            flagged += hit
+        if hit:
+            flags.append((d, x - m))
+    return {"days": len(spread), "flags": flags, "tested": tested, "flagged": flagged}
+
+
+def calendar(closes):
+    return {b[0] for a, b in zip(closes, closes[1:]) if b[0] >= FAULT_START and b[1] / a[1] - 1 <= -0.015}
+
+
+def ols(x, y):
+    a, b = np.clip(np.array(x, float), -CLIP, CLIP), np.clip(np.array(y, float), -CLIP, CLIP)
+    n = len(a)
+    if n < MIN_DAYS:
+        return None
+    vx, vy = np.var(a, ddof=1), np.var(b, ddof=1)
+    if vx < 0.005:
+        return None
+    beta = np.cov(a, b, ddof=1)[0, 1] / vx
+    se = math.sqrt(max(vy / vx - beta * beta, 0) / (n - 2))
+    return {"beta": beta, "se": se, "level": SHRINK * beta + 1 - SHRINK, "n": n}
+
+
+def iv_changes(grid, index, stock, drop):
+    out = []
+    for i in range(1, len(grid)):
+        a, b = grid[i - 1], grid[i]
+        if a in drop or b in drop or a not in index or b not in index or a not in stock or b not in stock:
+            continue
+        out.append((i, 100 * (index[b] - index[a]), 100 * (stock[b] - stock[a])))
+    return out
+
+
+class SplitMix:
+    def __init__(self, seed):
+        self.s = seed
+
+    def below(self, n):
+        self.s = (self.s + 0x9E3779B97F4A7C15) & M64
+        z = self.s
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & M64
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & M64
+        return (z ^ (z >> 31)) % n
+
+
+def factor(snap, cap, rows, quality, cal):
+    hist = snap["pairs"][0]["history"]
+    grid = [d["date"] for d in hist[-(TRAIN_WINDOW + 1):]]
+    chains = {c["symbol"]: c for c in cap["chains"]}
+    excluded = lambda s: {d for d, _ in quality[s]["flags"]} if s in quality else cal
+    index = dict(chains["SPX"]["ivs"])
+    lines = []
+    for r in rows[1:]:
+        stock = dict(chains[r["symbol"]]["ivs"])
+        drop = excluded(r["symbol"]) | excluded("SPX")
+        clean = iv_changes(grid, index, stock, drop)
+        every = iv_changes(grid, index, stock, set())
+        lines.append({"symbol": r["symbol"], "raw": r["raw"], "series": clean,
+                      "dropped": sum(d in drop for d in grid),
+                      "clean": ols([c[1] for c in clean], [c[2] for c in clean]),
+                      "all": ols([c[1] for c in every], [c[2] for c in every])})
+    lvl = lambda e: 1.0 if e is None else e["level"]
+    index_vega = rows[0]["raw"]
+    residual = index_vega + sum(l["raw"] * lvl(l["clean"]) for l in lines)
+    residual_all = index_vega + sum(l["raw"] * lvl(l["all"]) for l in lines)
+    positions = len(grid) - 1
+    rng = SplitMix(SEED)
+    starts, blocks = positions - BLOCK + 1, -(-positions // BLOCK)
+    at = [{i: (x, y) for i, x, y in l["series"]} for l in lines]
+    values = []
+    for _ in range(DRAWS):
+        picks = []
+        for _ in range(blocks):
+            s0 = 1 + rng.below(starts)
+            picks.extend(range(s0, s0 + BLOCK))
+        total = index_vega
+        for l, obs in zip(lines, at):
+            pts = [obs[p] for p in picks if p in obs]
+            e = ols([p[0] for p in pts], [p[1] for p in pts])
+            total += l["raw"] * lvl(e)
+        values.append(total)
+    band = (float(np.quantile(values, 0.05)), float(np.quantile(values, 0.95)))
+    return {"lines": lines, "residual": residual, "residual_all": residual_all, "band": band}
+
+
 def run(doc):
     au = Audit()
     snap = doc["snapshot"]
@@ -450,6 +560,43 @@ def run(doc):
         else:
             state = "NoEntry"
         au.equal("Signal", state, sig["state"])
+
+    # Data quality and factor diagnostic.
+    chains = {c["symbol"]: c for c in cap["chains"]}
+    refs = {r["symbol"]: r for r in cap["references"]}
+    quality = {}
+    for sym, idx in QUALITY_PAIRS:
+        if sym in chains and idx in refs and refs[idx]["history"] and chains[sym]["ivs"]:
+            quality[sym] = quality_check(chains[sym]["ivs"], refs[idx]["history"])
+    cal = calendar(chains["SPX"]["closes"])
+    xq = rep["quality"]
+    au.equal("Kalendertage", sorted(cal), sorted(xq["calendar"]))
+    au.equal("Qualität Titel", sorted(quality), sorted(c["symbol"] for c in xq["checks"]))
+    for c in xq["checks"]:
+        q = quality.get(c["symbol"])
+        if q is None:
+            continue
+        au.equal(f"{c['symbol']} Qualität Tage", q["days"], c["days"])
+        au.equal(f"{c['symbol']} Markierungen", [d for d, _ in q["flags"]], [f["date"] for f in c["flags"]])
+        au.equal(f"{c['symbol']} Fehlalarme vorher", (q["flagged"], q["tested"]), (c["flagged_before"], c["tested_before"]))
+        for (d, dev), f in zip(q["flags"], c["flags"]):
+            au.close(f"{c['symbol']} Abweichung {d}", dev, f["deviation"], rel=1e-9, abs_=1e-9)
+    xf = rep["factor"]
+    fa = factor(snap, cap, rows, quality, cal)
+    au.equal("Faktor Titel", [l["symbol"] for l in fa["lines"]], [l["symbol"] for l in xf["lines"]])
+    for l, e in zip(fa["lines"], xf["lines"]):
+        au.equal(f"{l['symbol']} entfernte Tage", l["dropped"], e["dropped"])
+        for k in ("clean", "all"):
+            if l[k] is None or e[k] is None:
+                au.equal(f"{l['symbol']} β {k}", l[k] is None, e[k] is None)
+                continue
+            au.equal(f"{l['symbol']} n {k}", l[k]["n"], e[k]["n"])
+            au.close(f"{l['symbol']} β {k}", l[k]["beta"], e[k]["beta"], rel=1e-9)
+            au.close(f"{l['symbol']} SE {k}", l[k]["se"], e[k]["se"], rel=1e-8)
+    au.close("Faktor-Rest", fa["residual"], xf["residual"], rel=1e-9)
+    au.close("Faktor-Rest ohne Bereinigung", fa["residual_all"], xf["residual_all"], rel=1e-9)
+    au.close("Band 5 %", fa["band"][0], xf["band"][0], rel=1e-9)
+    au.close("Band 95 %", fa["band"][1], xf["band"][1], rel=1e-9)
     return au
 
 
@@ -469,8 +616,13 @@ def mutations(doc):
         d["report"]["correlation"]["members"][0]["sigma"] *= 1.001
     def hedge(d):
         d["report"]["hedge"]["lines"][1]["units"] += 1
+    def beta(d):
+        d["report"]["factor"]["lines"][0]["clean"]["beta"] *= 1.01
+    def flag(d):
+        d["report"]["quality"]["checks"][1]["flags"].pop()
     return {"Menge": qty, "Einheit": unit, "fehlender Titel": member,
-            "vertauschte Kontrakte": swap, "Vorzeichen": sign, "IV": iv, "Hedge": hedge}
+            "vertauschte Kontrakte": swap, "Vorzeichen": sign, "IV": iv, "Hedge": hedge,
+            "Beta": beta, "Qualitätsmarke": flag}
 
 
 def main():

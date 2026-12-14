@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 pub const TRAIN: usize = 100;
 pub const HOLD: usize = 20;
-const WINDOW: usize = TRAIN + HOLD;
+pub const WINDOW: usize = TRAIN + HOLD;
 pub const SHARE: f64 = 0.02;
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -104,31 +104,28 @@ pub struct Beta {
     pub se: f64,
 }
 impl Beta {
+    /// IV beta on daily IV changes in vol points (x: SPX, y: stock) from
+    /// [`crate::factor::ols`]; the upside-slope stress keeps unclipped
+    /// changes. Price beta from the returns rx, ry.
     pub(crate) fn estimate(x: &[f64], y: &[f64], rx: &[f64], ry: &[f64]) -> Option<Self> {
-        // Daily IV differences in vol points. Bound individual event shocks in
-        // the base fit only. The upside-slope stress deliberately retains them.
-        let clip = |v: &[f64]| v.iter().map(|z| z.clamp(-6., 6.)).collect::<Vec<_>>();
-        let (a, b) = (clip(x), clip(y));
-        let vx = cov(&a, &a);
+        let e = crate::factor::ols(x, y)?;
         let vs = cov(rx, rx);
-        if vx < 0.005 || vs < 1e-9 {
+        if vs < 1e-9 {
             return None;
         }
-        let slope = cov(&a, &b) / vx;
-        let fit = corr(&a, &b)?;
-        let se = ((cov(&b, &b) / vx - slope * slope).max(0.) / (a.len() - 2) as f64).sqrt();
         let up: Vec<_> = x.iter().zip(y).filter(|(z, _)| **z > 0.).collect();
         let sum_xx = up.iter().map(|&(&z, _)| z * z).sum::<f64>();
-        if sum_xx < 0.01 || up.len() < 15 {
-            return None;
-        }
-        let stress = up.iter().map(|&(&z, &v)| z * v).sum::<f64>() / sum_xx;
+        let stress = if sum_xx < 0.01 || up.len() < 15 {
+            e.level
+        } else {
+            up.iter().map(|&(&z, &v)| z * v).sum::<f64>() / sum_xx
+        };
         Some(Self {
-            level: 0.9 * slope + 0.1,
+            level: e.level,
             stress,
             spot: cov(rx, ry) / vs,
-            fit,
-            se,
+            fit: e.fit,
+            se: e.se,
         })
     }
 }
@@ -277,6 +274,16 @@ pub(crate) fn select_dates<'a>(
             .and_then(|c| c.chain(symbol))
             .map_or(0., |c| c.weight)
     };
+    // IV changes on days cleaned against Cboe references (or the calendar
+    // rule); gaps are not bridged.
+    let quality = snap
+        .capture
+        .as_deref()
+        .map(crate::quality::Quality::from_capture)
+        .unwrap_or_default();
+    let grid: Vec<_> = dates.iter().map(|d| d.date).collect();
+    let index_iv: std::collections::BTreeMap<_, _> = dates.iter().map(|d| (d.date, d.iv)).collect();
+    let (index_drop, _) = quality.excluded("SPX");
     let mut chosen = vec![];
     for p in &snap.pairs[1..] {
         let mut c = Candidate {
@@ -297,7 +304,20 @@ pub(crate) fn select_dates<'a>(
             Some(bars) => {
                 let (r, y) = changes(&bars);
                 c.tracking = corr(&rx[..TRAIN], &r[..TRAIN]);
-                c.beta = Beta::estimate(&x, &y, &rx, &r);
+                let stock: std::collections::BTreeMap<_, _> =
+                    bars.iter().map(|d| (d.date, d.iv)).collect();
+                let drop: BTreeSet<_> = quality
+                    .excluded(&p.symbol)
+                    .0
+                    .union(&index_drop)
+                    .copied()
+                    .collect();
+                let (cx, cy): (Vec<f64>, Vec<f64>) =
+                    crate::factor::changes(&grid, &index_iv, &stock, &drop)
+                        .into_iter()
+                        .map(|(_, a, b)| (a, b))
+                        .unzip();
+                c.beta = Beta::estimate(&cx, &cy, &rx, &r);
                 (c.beta.clone(), r, y)
             }
             None => (None, vec![], vec![]),

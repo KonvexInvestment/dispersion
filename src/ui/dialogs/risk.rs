@@ -351,12 +351,18 @@ impl Dashboard {
                     TEXT,
                 ),
                 (
-                    "Faktor-Diagnose   ·   Rest mit IV-Betas",
-                    format!(
-                        "{}   ·   ±{} (1 SE)",
-                        cash(b.factor_residual, 2),
-                        amount(b.uncertainty)
-                    ),
+                    "Faktor-Diagnose   ·   90-%-Band",
+                    r.factor.as_ref().map_or("–".into(), |f| {
+                        format!(
+                            "{}   ·   {}",
+                            cash(f.residual, 0),
+                            f.band.map_or("–".into(), |(lo, hi)| format!(
+                                "{} bis {}",
+                                cash(lo, 0),
+                                cash(hi, 0)
+                            ))
+                        )
+                    }),
                     MUTED,
                 ),
             ],

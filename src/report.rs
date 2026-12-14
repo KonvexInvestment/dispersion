@@ -28,6 +28,10 @@ pub struct Report {
     pub signal_missing: Option<String>,
     pub costs: Costs,
     pub hedge: Hedge,
+    /// IB IV against Cboe volatility indices (schema-2 scans only).
+    pub quality: Option<crate::quality::Quality>,
+    /// IV betas on cleaned days with a bootstrap band (diagnostic).
+    pub factor: Option<crate::factor::Diagnostic>,
 }
 
 pub fn time_left(expiry: chrono::NaiveDate, now: i64) -> Result<f64> {
@@ -220,9 +224,6 @@ fn evaluate(
     if book.pct.abs() > s.tolerance {
         checks.push("Vega-Rest außerhalb des Bands".into())
     }
-    if !d.current_valid {
-        checks.push("Korrelationsproxy außerhalb der Gleichkorrelationsgrenzen".into())
-    }
     if d.tracking < 0.80 || d.error > 0.15 {
         notes.push("Schwache Kursabbildung des Korbs im 20-Tage-Fenster (Diagnose)".into())
     }
@@ -263,13 +264,30 @@ fn evaluate(
     {
         checks.push("OI-Kapazität reicht für das Vega-Band nicht aus".into());
     }
-    if book.uncertainty / book.index.abs() > 0.1 {
-        notes.push("Gleichgerichteter β-Fehler über 10 % des Index-Vegas".into())
-    }
-    if book.rows.iter().any(|r| r.beta.se > 0.5 * r.beta.level) {
-        notes.push("Mindestens ein IV-Beta ist schwach bestimmt".into())
-    }
     let capture = snap.capture.as_deref();
+    let quality = capture.map(crate::quality::Quality::from_capture);
+    let factor = capture.zip(quality.as_ref()).and_then(|(c, q)| {
+        let index = c.index()?;
+        let h = &snap.pairs[0].history;
+        let grid: Vec<_> = h[h.len().saturating_sub(crate::selection::WINDOW + 1)..]
+            .iter()
+            .map(|d| d.date)
+            .collect();
+        let basket: Vec<crate::factor::Name<'_>> = book.rows[1..]
+            .iter()
+            .filter_map(|r| Some((r.symbol.clone(), r.raw, c.chain(&r.symbol)?.ivs.as_slice())))
+            .collect();
+        Some(crate::factor::diagnose(&grid, &index.ivs, book.rows[0].raw, &basket, q))
+    });
+    if let Some((lo, hi)) = factor.as_ref().and_then(|f| f.band)
+        && (hi - lo) / book.index.abs() > 0.1
+    {
+        notes.push(format!(
+            "Faktor-Vega-Rest unsicher: 90-%-Band {} bis {} % des Index-Vegas (Diagnose)",
+            format!("{:+.1}", 100. * lo / book.index.abs()).replace('.', ",").replace('-', "−"),
+            format!("{:+.1}", 100. * hi / book.index.abs()).replace('.', ",").replace('-', "−")
+        ))
+    }
     let costs = correlation::costs(
         &book
             .rows
@@ -354,5 +372,7 @@ fn evaluate(
         signal_missing,
         costs,
         hedge,
+        quality,
+        factor,
     })
 }
