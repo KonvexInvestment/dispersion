@@ -211,6 +211,26 @@ impl Dashboard {
             if k == 0 && c[0].width() > 108. {
                 pill(p, lab.right() + 8., y, &r.class, MUTED);
             }
+            // Earnings status under the current file: a held name that is no
+            // longer clear until expiry gets a mark and the reason on hover.
+            if let (true, Some(e), Some(q)) = (k > 0, &s.earnings, s.snap.as_deref()) {
+                use dispersion::inputs::Check;
+                let mark = match e.check(&r.symbol, today(), q.expiry) {
+                    Check::Clear => None,
+                    Check::Event { date: d, .. } => Some((
+                        format!("Q {}", d.format("%d.%m.")),
+                        format!("Quartalszahlen am {} vor Verfall", date(d)),
+                        RED,
+                    )),
+                    Check::Unchecked(why) => {
+                        Some(("Q ?".to_string(), format!("Quartalstermin ungeprüft: {why}"), AMBER))
+                    }
+                };
+                if let Some((t, why, ink)) = mark {
+                    let m = pill(p, lab.right() + 8., y, &t, ink);
+                    hit(ui, m, &format!("Quartal {}", r.symbol)).on_hover_text(why);
+                }
+            }
             if r.qty > 0 {
                 pill(p, c[1].left(), y, "↗ Long", MINT);
             } else {

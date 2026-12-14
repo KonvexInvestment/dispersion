@@ -1,4 +1,5 @@
 use super::*;
+use super::portfolio::{cell, columns};
 impl Dashboard {
     pub(super) fn data(&mut self, ui: &mut Ui, s: &State, at: i64) {
         let q = s.snap.as_deref();
@@ -141,15 +142,124 @@ impl Dashboard {
             self.open(Dialog::Universe, s);
         }
         let mut y = b.top() + 71.;
-        for (t,v) in [
-            ("TWS oder IB Gateway",match &s.weights { Some(w) => format!("Der Scan umfasst SPX und die {} größten Werte der SPY-Bestandsdatei vom {}. Kurse, Historien, Optionsdaten und Handelszeiten stammen von IB.", s.universe, w.as_of.format("%d.%m.%Y")), None => "Keine Indexgewichte importiert. Ohne sie startet kein Scan.".to_string() }),
-            ("Optionsauswahl","SPXW (PM) und US-Aktienoptionen mit gleichem Verfall und 100er-Multiplikator. Die Suche prüft Strikes im Umkreis von 5 %. Für die Liquidität zählen das kleinere Open Interest und der breitere Spread beider Seiten.".into()),
-            ("Modell-Greeks und Open Interest","Tick 13 liefert die Modell-Greeks und den Basiswert. Generic Tick 101 liefert das Open Interest getrennt für Calls und Puts. Fehlende Werte werden nicht geschätzt.".into()),
-            ("Überwachung","Bei geöffneter App werden alle ausgewählten Legs während der gemeinsamen IB-Sitzung erneut abgerufen. Bei fehlenden, veralteten oder stark versetzten Kursen erlischt der Live-Status.".into()),
-        ]{
-            left(p,b.left()+PAD,y,t,bold(14.5),BODY);
-            y+=16.;
-            y+=wrap(p,pos2(b.left()+PAD,y),b.width()-2.*PAD,v,font(13.5),MUTED)+28.;
+        let day = today();
+        let expiry = q.map(|q| q.expiry);
+        let weights = match &s.weights {
+            Some(w) => {
+                let age = (day - w.as_of).num_days();
+                let sum: f64 = w.rows.iter().map(|x| x.pct).sum();
+                (
+                    format!(
+                        "SPY-Bestandsdatei vom {} · {} Titel · Summe {} % · {} Tage alt. Scan und Signal nutzen SPX und die {} größten Werte.",
+                        date(w.as_of),
+                        w.rows.len(),
+                        num(sum, 1),
+                        age,
+                        s.universe
+                    ),
+                    if age > dispersion::inputs::MAX_WEIGHT_AGE_DAYS { AMBER } else { MUTED },
+                )
+            }
+            None => ("Keine Indexgewichte importiert. Ohne sie startet kein Scan.".into(), RED),
+        };
+        let earnings = match (&s.earnings, &s.weights, expiry) {
+            (Some(e), Some(w), Some(x)) => {
+                use dispersion::inputs::Check;
+                let (mut clear, mut event, mut open) = (0, 0, 0);
+                for n in w.top() {
+                    match e.check(&n.symbol, day, x) {
+                        Check::Clear => clear += 1,
+                        Check::Event { .. } => event += 1,
+                        Check::Unchecked(_) => open += 1,
+                    }
+                }
+                (
+                    format!(
+                        "{} Zeilen, Prüfsumme {}. Top {} bis Verfall {}: {clear} ohne Termin, {event} mit Termin, {open} ungeprüft. Ein „ohne Termin“ beruht oft auf einer Kalenderschätzung des nächsten Termins.",
+                        e.rows.len(),
+                        &e.checksum[..8.min(e.checksum.len())],
+                        w.top().len(),
+                        date(x)
+                    ),
+                    if open > 0 { AMBER } else { MUTED },
+                )
+            }
+            (Some(e), _, _) => (format!("{} Zeilen, Prüfsumme {}.", e.rows.len(), &e.checksum[..8.min(e.checksum.len())]), MUTED),
+            (None, _, _) => ("Keine Quartalsdatei importiert. Ohne sie gibt es kein Signal.".into(), RED),
+        };
+        for (t, v, ink) in [
+            ("Indexgewichte", weights.0, weights.1),
+            ("Quartalstermine", earnings.0, earnings.1),
+            ("Optionsauswahl", "SPXW (PM) und US-Aktienoptionen mit gleichem Verfall. Strikes um den Parity-Forward; gehandelt wird der Strike mit dem kleinsten Straddle-Delta unter den OI- und Spreadgrenzen. Fehlende Werte werden nicht geschätzt.".into(), MUTED),
+            ("Überwachung", "Bei geöffneter App werden alle Legs des Modells während der IB-Sitzung erneut abgerufen. Bei fehlenden, veralteten oder stark versetzten Kursen erlischt der Live-Status.".into(), MUTED),
+        ] {
+            left(p, b.left() + PAD, y, t, bold(14.5), BODY);
+            y += 16.;
+            y += wrap(p, pos2(b.left() + PAD, y), b.width() - 2. * PAD, v, font(13.5), ink) + 22.;
+        }
+        if let Some(quality) = r.and_then(|r| r.quality.as_ref()) {
+            ui.add_space(GAP);
+            let rows = quality.checks.len();
+            let t = region(ui, 140. + 30. * rows as f32);
+            let p = ui.painter();
+            panel(p, t);
+            heading(ui, t, "Datenqualität der IB-IV", "");
+            right(
+                p,
+                t.right() - PAD,
+                t.top() + 28.,
+                format!(
+                    "Kalenderregel seit {}: {} Tage",
+                    date(dispersion::quality::fault_start()),
+                    quality.calendar.len()
+                ),
+                med(13.),
+                MUTED,
+            );
+            let c = columns(row(t, 62., 30.), &[1.0, 1.0, 0.9, 1.1, 1.3, 3.2]);
+            for (i, h) in ["Titel", "Referenz", "Tage", "Fehlalarme vorher", "Markiert ab Okt.", "Größte Markierungen"].iter().enumerate() {
+                if i < 2 {
+                    left(p, c[i].left(), c[i].center().y, *h, med(12.5), MUTED);
+                } else {
+                    cell(p, c[i], *h, MUTED, true);
+                }
+            }
+            for (k, ch) in quality.checks.iter().enumerate() {
+                let b = row(t, 92. + 30. * k as f32, 30.);
+                line(p, t, b.top());
+                let c = columns(b, &[1.0, 1.0, 0.9, 1.1, 1.3, 3.2]);
+                let y = b.center().y;
+                left(p, c[0].left(), y, &ch.symbol, bold(13.5), TEXT);
+                left(p, c[1].left(), y, &ch.reference, font(13.5), BODY);
+                cell(p, c[2], ch.days, BODY, false);
+                let rate = ch.false_alarm_rate();
+                cell(
+                    p,
+                    c[3],
+                    rate.map_or("–".into(), |v| format!("{} %", num(100. * v, 1))),
+                    if rate.is_some_and(|v| v > 0.02) { AMBER } else { BODY },
+                    false,
+                );
+                let after: Vec<_> = ch.flags.iter().filter(|f| f.date >= dispersion::quality::fault_start()).collect();
+                cell(p, c[4], after.len(), if after.is_empty() { BODY } else { AMBER }, false);
+                let mut big = after.clone();
+                big.sort_by(|a, b| a.deviation.abs().total_cmp(&b.deviation.abs()).reverse());
+                let text = big
+                    .iter()
+                    .take(3)
+                    .map(|f| format!("{} {}", f.date.format("%d.%m."), signed(f.deviation, 1)))
+                    .collect::<Vec<_>>()
+                    .join("   ");
+                cell(p, c[5], if text.is_empty() { "–".into() } else { text }, BODY, false);
+            }
+            wrap(
+                p,
+                pos2(t.left() + PAD, t.bottom() - 32.),
+                t.width() - 2. * PAD,
+                "Spanne IB-IV minus Cboe-Index; markiert bei mehr als 3 · 1,4826 · MAD vom Median der 63 Vortage. Markierte Tage fallen aus der Beta-Schätzung. Ziel vor Oktober: höchstens 2 % Fehlalarme.",
+                font(12.5),
+                MUTED,
+            );
         }
         ui.add_space(GAP);
         let quick = region(ui, 125.);
