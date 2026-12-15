@@ -1,6 +1,6 @@
 # Prüfprotokoll · Version 0.4.0
 
-Stand: 14.12.2026, 23 Uhr Berlin. Die Live-Abnahme am 15.12.2026 steht noch aus (Abschnitt 8). Alle Abrufe bei Interactive Brokers (IB) waren lesend: keine Orders, keine Konto- oder Positionsdaten. Das Protokoll von 0.3.0 liegt unverändert im [Archiv](./archiv/Pruefung-0.3.0.md).
+Stand: 15.12.2026, vor Handelsbeginn. Die Live-Abnahme am 15.12.2026 steht noch aus (Abschnitt 8). Alle Abrufe bei Interactive Brokers (IB) waren lesend: keine Orders, keine Konto- oder Positionsdaten. Das Protokoll von 0.3.0 liegt unverändert im [Archiv](./archiv/Pruefung-0.3.0.md).
 
 ## 1. Ausgangslage: die Befunde am Code geprüft
 
@@ -116,11 +116,19 @@ DISPERSION_HOME=… cargo run --release --example acceptance -- monitor 60
 
 Die Ergebnisse folgen hier, auch Fehlschläge.
 
-## 9. Offene Punkte
+## 9. Geheimnisprüfung vor der Veröffentlichung
+
+Zwei unabhängige Durchläufe am 14. und 15.12.2026:
+
+- Eigene Mustersuche über alle 294 Objekte der Historie: Kontonummern im IB-Format, E-Mail-Adressen, Heimat- und Laufwerkspfade, IP-Adressen, Tokens, private Schlüssel, Passwörter, Personennamen, Hostnamen. Einziger Treffer ist `127.0.0.1`, die lokale TWS-Adresse. Autor und Committer aller Commits sind KonvexInvestment, keine Nachricht enthält einen Sitzungslink. `target`, `local`, `release` und Testergebnisse kommen in der Historie nicht vor. Die einzigen Binärdateien sind die zwei Demobilder, ohne Metadaten-Blöcke.
+- gitleaks 8.30.1 mit Standardregeln: `gitleaks git --log-opts=--all` über 26 Commits und `gitleaks dir` über den ganzen Arbeitsordner einschließlich der nicht versionierten Ordner (2,55 GB). Beide ohne Fund.
+
+Beides sucht nach Mustern. Ein Geheimnis in einer Form, die keine Regel kennt, fände keiner der beiden Läufe.
+
+## 10. Offene Punkte
 
 - IV-Abgleich verfehlt das 95-%-Ziel knapp, vermutlich wegen amerikanischer Ausübung (Ursache nicht belegt). Eine Markierung für Titel mit Ex-Tag vor Verfall fehlt.
 - Die Erweiterung des Loopback-Tests auf alle Scan-Pfade ist nicht umgesetzt. Die Quelltextprüfung deckt die Aufrufe ab, nicht das Verhalten am Protokoll.
 - Fehlalarmrate der Qualitätsprüfung bei AAPL und GOOGL über dem Ziel. Die Kalenderregel erfasst nur einen Teil der fehlerhaften Tage.
 - Quartalstermine für 43 Titel aus Kalenderschätzungen.
 - Keine Prüfung der Signalregel über die Zeit (kein Backtest). Die COR1M-Studie ist eine Benchmark.
-- Geheimnisprüfung mit gitleaks vor der Veröffentlichung steht aus.
