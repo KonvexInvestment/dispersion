@@ -26,6 +26,7 @@ calamine = { version = "=0.40.0", default-features = false }
 
 [dev-dependencies]
 prost = "0.14"
+tokio = {version = "1", features=["test-util"]}
 
 [features]
 qa = []

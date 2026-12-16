@@ -10,6 +10,7 @@
 //! quotes SPY, the MES future after the expiry and the Cboe reference indices.
 //! Only market data and contract definitions are requested.
 use super::*;
+use tokio::sync::Semaphore;
 use crate::capture::{
     self, Capture, Chain, HedgeQuote, Reference, StrikeRow, Surface, nearest, widen, wing_strikes,
 };
@@ -172,6 +173,35 @@ pub fn trading_strike(chain: &Chain, floor: u32, max_spread: f64) -> Option<f64>
         .map(|r| r.strike)
 }
 
+/// IB answers option strike lists (contract details without a strike) one
+/// after another: about 5 s each on 16.12.2026. With ten scan jobs asking at
+/// once, most lists waited past the timeout and two thirds of the names
+/// dropped out. At most two lists are in flight, process-wide; the timeout
+/// runs from the moment a list is asked for, and a list that times out is
+/// asked for once more.
+const STRIKE_LISTS: usize = 2;
+const STRIKE_LIST_WAIT: Duration = Duration::from_secs(45);
+const STRIKE_LIST_TRIES: u32 = 2;
+static STRIKE_GATE: Semaphore = Semaphore::const_new(STRIKE_LISTS);
+
+/// Runs `ask` behind `gate`, each try bounded by `wait`.
+async fn gated<T, F, Fut>(gate: &Semaphore, wait: Duration, tries: u32, mut ask: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    let _turn = gate.acquire().await?;
+    for _ in 0..tries {
+        if let Ok(v) = timeout(wait, ask()).await {
+            return v;
+        }
+    }
+    bail!(
+        "Strike-Liste: Zeitüberschreitung, {tries} Versuche zu je {} s",
+        wait.as_secs()
+    )
+}
+
 impl Feed {
     pub(super) async fn listed(
         &self,
@@ -184,13 +214,11 @@ impl Feed {
             .expiring(expiry(d)?)
             .trading_class(class)
             .build();
-        self.pace().await;
-        let details = timeout(
-            Duration::from_secs(45),
-            self.client.contract_details(&query).fetch(),
-        )
-        .await
-        .context("Strike-Liste: Zeitüberschreitung")??;
+        let details = gated(&STRIKE_GATE, STRIKE_LIST_WAIT, STRIKE_LIST_TRIES, || async {
+            self.pace().await;
+            Ok(self.client.contract_details(&query).fetch().await?)
+        })
+        .await?;
         let date = format_expiry(d);
         let mut calls = BTreeMap::new();
         let mut puts = BTreeMap::new();
@@ -766,6 +794,92 @@ impl Feed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::sync::{mpsc, oneshot};
+
+    /// Answers one request after another, `each` apiece, and keeps working on
+    /// requests whose caller gave up, as TWS did on 16.12.2026.
+    fn serial_server(each: Duration) -> mpsc::UnboundedSender<oneshot::Sender<()>> {
+        let (tx, mut rx) = mpsc::unbounded_channel::<oneshot::Sender<()>>();
+        tokio::spawn(async move {
+            while let Some(reply) = rx.recv().await {
+                tokio::time::sleep(each).await;
+                let _ = reply.send(());
+            }
+        });
+        tx
+    }
+
+    async fn ask(server: &mpsc::UnboundedSender<oneshot::Sender<()>>) -> Result<()> {
+        let (reply, answer) = oneshot::channel();
+        server.send(reply)?;
+        Ok(answer.await?)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn strike_lists_queue_behind_the_gate_instead_of_timing_out() {
+        let each = Duration::from_secs(5);
+        // Before: ten scan jobs ask at once, 45 s each.
+        let server = serial_server(each);
+        let before: Vec<bool> = stream::iter(0..51)
+            .map(|_| async { timeout(STRIKE_LIST_WAIT, ask(&server)).await.is_ok() })
+            .buffered(10)
+            .collect()
+            .await;
+        let lost = before.iter().filter(|ok| !**ok).count();
+        assert!(lost >= 25, "{lost} of 51 lost before");
+
+        // Now: the same ten jobs, at most two lists in flight.
+        let server = serial_server(each);
+        let gate = Semaphore::new(STRIKE_LISTS);
+        let start = Instant::now();
+        let after: Vec<Result<()>> = stream::iter(0..51)
+            .map(|_| gated(&gate, STRIKE_LIST_WAIT, STRIKE_LIST_TRIES, || ask(&server)))
+            .buffered(10)
+            .collect()
+            .await;
+        assert!(after.iter().all(Result::is_ok));
+        // Serial answers bound the time from below, the gate adds nothing.
+        assert_eq!(start.elapsed(), 51 * each);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_strike_list_that_times_out_is_asked_once_more_then_fails() {
+        let gate = Semaphore::new(1);
+        let mut calls = 0;
+        let start = Instant::now();
+        let v = gated(&gate, STRIKE_LIST_WAIT, STRIKE_LIST_TRIES, || {
+            calls += 1;
+            let first = calls == 1;
+            async move {
+                if first {
+                    std::future::pending::<()>().await;
+                }
+                Ok(7)
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!((v, calls), (7, 2));
+        assert_eq!(start.elapsed(), STRIKE_LIST_WAIT);
+
+        let start = Instant::now();
+        let e = gated(&gate, STRIKE_LIST_WAIT, STRIKE_LIST_TRIES, || {
+            std::future::pending::<Result<()>>()
+        })
+        .await
+        .unwrap_err();
+        assert!(e.to_string().starts_with("Strike-Liste: Zeitüberschreitung"));
+        assert_eq!(start.elapsed(), 2 * STRIKE_LIST_WAIT);
+        // An IB error is not retried.
+        let mut calls = 0;
+        let e = gated(&gate, STRIKE_LIST_WAIT, STRIKE_LIST_TRIES, || {
+            calls += 1;
+            async { Err::<(), _>(anyhow::anyhow!("Kein Kontrakt")) }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!((e.to_string().as_str(), calls), ("Kein Kontrakt", 1));
+    }
 
     fn leg(delta: f64, oi: u32, bid: f64, ask: f64) -> Leg {
         Leg {
