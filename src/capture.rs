@@ -183,6 +183,23 @@ pub fn nearest(listed: &[f64], forward: f64, n: usize) -> Vec<f64> {
     v
 }
 
+/// Strikes around `center`, the estimated 0.5-delta strike, when the quoted
+/// range does not reach it: the `n` listed strikes nearest to it within
+/// ±`band`, without those already quoted. On 16.12.2026 SPX stood 1.2 %
+/// above the previous close the first strikes were centred on; one strike
+/// per side and round did not reach the 0.5-delta strike within the budget.
+pub fn recenter(listed: &[f64], quoted: &[f64], center: f64, n: usize, band: f64) -> Vec<f64> {
+    let near: Vec<f64> = listed
+        .iter()
+        .copied()
+        .filter(|k| (k / center - 1.).abs() <= band)
+        .collect();
+    nearest(&near, center, n)
+        .into_iter()
+        .filter(|k| !quoted.contains(k))
+        .collect()
+}
+
 /// The next strikes to add when the quoted range does not bracket the
 /// 0.5-delta strike: one more strike on each side, within ±`band` of the forward.
 pub fn widen(listed: &[f64], quoted: &[f64], forward: f64, band: f64) -> Vec<f64> {
@@ -235,5 +252,40 @@ mod tests {
         assert!(widen(&listed, &wide, 502., 0.08).is_empty());
         let wings = wing_strikes(&listed, 500., &n);
         assert_eq!(wings, vec![425., 450., 475., 525., 550., 575.]);
+    }
+
+    #[test]
+    fn the_search_reaches_the_half_delta_strike_after_a_large_move() {
+        // SPXW on 16.12.2026, 21:30: 5-point strikes, first strikes around the
+        // previous close 6893.46, forward near 6995, IV 20 %, 30 days left.
+        let listed: Vec<f64> = (0..=200).map(|i| 6500. + 5. * i as f64).collect();
+        let round: Vec<f64> = listed.iter().copied().filter(|k| k % 25. == 0.).collect();
+        let mut quoted = nearest(&listed, 6893.46, 9);
+        quoted.extend(nearest(&round, 6893.46, 6));
+        quoted.sort_by(f64::total_cmp);
+        quoted.dedup();
+        let center = 6995. * (0.5 * 0.2_f64.powi(2) * 30. / 365.).exp();
+        let reached = |q: &[f64]| q.iter().any(|k| *k <= center) && q.iter().any(|k| *k >= center);
+        // Before: one strike per side and round, at most 24 strikes. The
+        // search stopped at 6975, as in scan 6.
+        let mut old = quoted.clone();
+        while !reached(&old) {
+            let extra = widen(&listed, &old, 6995., 0.08);
+            if extra.is_empty() || old.len() + extra.len() > 24 {
+                break;
+            }
+            old.extend(extra);
+        }
+        assert!(!reached(&old));
+        assert_eq!(old.iter().copied().fold(f64::MIN, f64::max), 6975.);
+        // Now: one jump to the strikes nearest the estimated 0.5-delta strike.
+        let extra = recenter(&listed, &quoted, center, 9, 0.08);
+        assert_eq!(extra.len(), 9);
+        assert!(quoted.len() + extra.len() <= 24);
+        quoted.extend(extra);
+        assert!(reached(&quoted));
+        // Already quoted strikes and strikes beyond the band are left out.
+        assert!(recenter(&listed, &quoted, center, 9, 0.08).is_empty());
+        assert!(recenter(&listed, &[], 9000., 9, 0.08).is_empty());
     }
 }

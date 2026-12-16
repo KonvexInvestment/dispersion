@@ -264,10 +264,18 @@ pub(crate) fn select_dates<'a>(
         iv_diff: x.clone(),
     }];
     let mut candidates = vec![];
-    let set: Option<BTreeSet<String>> = snap.capture.as_ref().and_then(|c| {
-        crate::correlation::Correlation::compute(c, snap.expiry)
-            .map(|r| r.members.iter().map(|m| m.symbol.clone()).collect())
-    });
+    let calc = snap
+        .capture
+        .as_ref()
+        .and_then(|c| crate::correlation::Correlation::compute(c, snap.expiry));
+    let set: Option<BTreeSet<String>> = calc
+        .as_ref()
+        .map(|r| r.members.iter().map(|m| m.symbol.clone()).collect());
+    // Without a calculation set every name is refused; say why.
+    let empty_set = calc
+        .as_ref()
+        .filter(|r| r.members.is_empty())
+        .and_then(|r| r.conflict.clone());
     let weight = |symbol: &str| {
         snap.capture
             .as_ref()
@@ -362,9 +370,10 @@ pub(crate) fn select_dates<'a>(
     } else {
         ensure!(
             chosen.len() == s.count,
-            "Nur {} von {} benötigten Titeln erfüllen die Filter",
+            "Nur {} von {} benötigten Titeln erfüllen die Filter{}",
             chosen.len(),
-            s.count
+            s.count,
+            empty_set.map_or(String::new(), |c| format!(". Korrelationsmenge leer: {c}"))
         );
     }
     // Target vega shares: index weights renormalized on the basket; equal

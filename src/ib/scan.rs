@@ -12,7 +12,8 @@
 use super::*;
 use tokio::sync::Semaphore;
 use crate::capture::{
-    self, Capture, Chain, HedgeQuote, Reference, StrikeRow, Surface, nearest, widen, wing_strikes,
+    self, Capture, Chain, HedgeQuote, Reference, StrikeRow, Surface, nearest, recenter, widen,
+    wing_strikes,
 };
 use crate::vol;
 
@@ -427,7 +428,18 @@ impl Feed {
             let forward = vol::parity_forward(&p.chain.quotes(), (-RATE * years).exp())
                 .map(|f| f.value)
                 .unwrap_or(p.chain.spot);
-            let extra = widen(&p.chain.listed, &quoted, forward, BAND);
+            // Jump to the estimated 0.5-delta strike when the quoted range
+            // misses it; otherwise add one strike per side.
+            let sigma = median(p.chain.legs().map(|l| l.iv).collect()).unwrap_or(0.3);
+            let center = forward * (0.5 * sigma * sigma * years).exp();
+            let lo = quoted.iter().copied().fold(f64::MAX, f64::min);
+            let hi = quoted.iter().copied().fold(f64::MIN, f64::max);
+            let first = if index { FIRST_INDEX } else { FIRST_STOCK };
+            let extra = if center < lo || center > hi {
+                recenter(&p.chain.listed, &quoted, center, first, BAND)
+            } else {
+                widen(&p.chain.listed, &quoted, forward, BAND)
+            };
             if extra.is_empty() || quoted.len() + extra.len() > limit {
                 let legs = 2 * rows.len();
                 break Some(match leg_summary(&why, legs) {
