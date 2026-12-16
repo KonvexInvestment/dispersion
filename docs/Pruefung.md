@@ -223,6 +223,8 @@ Zwei unabhängige Durchläufe am 14. und 15.12.2026:
 - Eigene Mustersuche über alle 294 Objekte der Historie: Kontonummern im IB-Format, E-Mail-Adressen, Heimat- und Laufwerkspfade, IP-Adressen, Tokens, private Schlüssel, Passwörter, Personennamen, Hostnamen. Einziger Treffer ist `127.0.0.1`, die lokale TWS-Adresse. Autor und Committer aller Commits sind KonvexInvestment, keine Nachricht enthält einen Sitzungslink. `target`, `local`, `release` und Testergebnisse kommen in der Historie nicht vor. Die einzigen Binärdateien sind die zwei Demobilder, ohne Metadaten-Blöcke.
 - gitleaks 8.30.1 mit Standardregeln: `gitleaks git --log-opts=--all` über 26 Commits und `gitleaks dir` über den ganzen Arbeitsordner einschließlich der nicht versionierten Ordner (2,55 GB). Beide ohne Fund.
 
+Nach der Live-Abnahme am 16.12. wiederholt, auf Stand `d79f191`: gitleaks über 32 Commits und über den Arbeitsordner (2,64 GB, jetzt mit den lokalen Abnahmebelegen), dazu die Mustersuche über alle 378 Objekte. Kein Fund, Autor und Committer weiterhin nur KonvexInvestment.
+
 Beides sucht nach Mustern. Ein Geheimnis in einer Form, die keine Regel kennt, fände keiner der beiden Läufe.
 
 ## 10. Offene Punkte
