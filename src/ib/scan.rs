@@ -184,6 +184,16 @@ const STRIKE_LIST_WAIT: Duration = Duration::from_secs(45);
 const STRIKE_LIST_TRIES: u32 = 2;
 static STRIKE_GATE: Semaphore = Semaphore::const_new(STRIKE_LISTS);
 
+/// The most frequent reason legs stayed empty, as „n von m Legs: Grund“.
+fn leg_summary(why: &[String], legs: usize) -> Option<String> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for w in why {
+        *counts.entry(w.as_str()).or_default() += 1;
+    }
+    let (reason, n) = counts.into_iter().max_by_key(|(_, n)| *n)?;
+    Some(format!("{n} von {legs} Legs: {reason}"))
+}
+
 /// Runs `ask` behind `gate`, each try bounded by `wait`.
 async fn gated<T, F, Fut>(gate: &Semaphore, wait: Duration, tries: u32, mut ask: F) -> Result<T>
 where
@@ -332,10 +342,18 @@ impl Feed {
         })
         .await;
         q.leg(c, oi.unwrap_or(0), frozen)
-            .with_context(|| format!("Bid/Ask oder Tick 13 fehlt ({:?})", q.mode))
+            .with_context(|| q.missing(frozen))
     }
 
-    async fn quote_strikes(&self, p: &Prepared, strikes: &[f64], frozen: bool) -> Vec<StrikeRow> {
+    /// Quotes both legs of each strike, with one retry. Returns the rows and
+    /// why legs stayed empty after the last try.
+    async fn quote_strikes(
+        &self,
+        p: &Prepared,
+        strikes: &[f64],
+        frozen: bool,
+    ) -> (Vec<StrikeRow>, Vec<String>) {
+        let mut why = vec![];
         let mut rows: Vec<StrikeRow> = strikes
             .iter()
             .map(|k| StrikeRow {
@@ -346,6 +364,7 @@ impl Feed {
             .collect();
         // One retry for legs that did not complete in time.
         for _ in 0..2 {
+            why.clear();
             let mut todo = vec![];
             for (i, r) in rows.iter().enumerate() {
                 let Some((c, put)) = p.contracts.get(&key(r.strike)) else {
@@ -365,16 +384,14 @@ impl Feed {
                 (i, call, self.capture_quote(c, frozen).await)
             });
             for (i, call, leg) in futures::future::join_all(jobs).await {
-                if let Ok(leg) = leg {
-                    if call {
-                        rows[i].call = Some(leg);
-                    } else {
-                        rows[i].put = Some(leg);
-                    }
+                match leg {
+                    Ok(leg) if call => rows[i].call = Some(leg),
+                    Ok(leg) => rows[i].put = Some(leg),
+                    Err(e) => why.push(format!("{e:#}")),
                 }
             }
         }
-        rows
+        (rows, why)
     }
 
     /// Quotes around the forward until the 0.5-delta strike is bracketed.
@@ -395,7 +412,7 @@ impl Feed {
             strikes.dedup();
         }
         let limit = if index { MAX_INDEX } else { MAX_STOCK };
-        let mut rows = self.quote_strikes(&p, &strikes, frozen).await;
+        let (mut rows, mut why) = self.quote_strikes(&p, &strikes, frozen).await;
         let issue = loop {
             p.chain.rows = rows.clone();
             p.chain.rows.sort_by(|a, b| a.strike.total_cmp(&b.strike));
@@ -412,9 +429,15 @@ impl Feed {
                 .unwrap_or(p.chain.spot);
             let extra = widen(&p.chain.listed, &quoted, forward, BAND);
             if extra.is_empty() || quoted.len() + extra.len() > limit {
-                break Some(format!("Keine 0,5-Delta-IV: {err}"));
+                let legs = 2 * rows.len();
+                break Some(match leg_summary(&why, legs) {
+                    Some(s) => format!("Keine 0,5-Delta-IV: {err} · {s}"),
+                    None => format!("Keine 0,5-Delta-IV: {err}"),
+                });
             }
-            rows.extend(self.quote_strikes(&p, &extra, frozen).await);
+            let (more, more_why) = self.quote_strikes(&p, &extra, frozen).await;
+            rows.extend(more);
+            why.extend(more_why);
         };
         if let Some(e) = issue {
             p.chain.issue = Some(match p.chain.issue.take() {
@@ -711,7 +734,7 @@ impl Feed {
             if let Ok(s) = Surface::build(&p.chain, RATE, years) {
                 let quoted: Vec<f64> = p.chain.rows.iter().map(|r| r.strike).collect();
                 let extra = wing_strikes(&p.chain.listed, s.forward.value, &quoted);
-                let rows = self.quote_strikes(p, &extra, frozen).await;
+                let (rows, _) = self.quote_strikes(p, &extra, frozen).await;
                 let c = &mut chains[*i].chain;
                 c.rows.extend(rows);
                 c.rows.sort_by(|a, b| a.strike.total_cmp(&b.strike));
@@ -813,6 +836,17 @@ mod tests {
         let (reply, answer) = oneshot::channel();
         server.send(reply)?;
         Ok(answer.await?)
+    }
+
+    #[test]
+    fn leg_summary_names_the_most_frequent_reason() {
+        let mut why = vec!["Kurs des Basiswerts in Tick 13 fehlt".to_string(); 3];
+        why.push("Geldkurs fehlt".into());
+        assert_eq!(
+            leg_summary(&why, 16).as_deref(),
+            Some("3 von 16 Legs: Kurs des Basiswerts in Tick 13 fehlt")
+        );
+        assert_eq!(leg_summary(&[], 16), None);
     }
 
     #[tokio::test(start_paused = true)]

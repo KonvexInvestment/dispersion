@@ -209,6 +209,48 @@ impl Quote {
         }
         Ok(())
     }
+    /// Why the quote did not become a leg, for the exclusion reason. On
+    /// 16.12.2026 IB sent bid and ask but no underlying price in tick 13, and
+    /// the old message blamed bid and ask.
+    fn missing(&self, frozen: bool) -> String {
+        let want = if frozen {
+            MarketDataType::Frozen
+        } else {
+            MarketDataType::Realtime
+        };
+        if self.mode != Some(want) {
+            return format!("Marktdatentyp {:?} statt {want:?}", self.mode);
+        }
+        let mut out = vec![];
+        if self.bid.is_none() {
+            out.push("Geldkurs");
+        }
+        if self.ask.is_none() {
+            out.push("Briefkurs");
+        }
+        match &self.model {
+            None => out.push("IB-Modellwerte (Tick 13)"),
+            Some(m) => {
+                if m.underlying_price.is_none() {
+                    out.push("Kurs des Basiswerts in Tick 13");
+                }
+                if m.implied_volatility.is_none() {
+                    out.push("IV in Tick 13");
+                }
+                if [m.delta, m.gamma, m.theta, m.vega, m.option_price]
+                    .iter()
+                    .any(Option::is_none)
+                {
+                    out.push("Griechen in Tick 13");
+                }
+            }
+        }
+        match out.len() {
+            0 => "Werte außerhalb der Plausibilitätsgrenzen".into(),
+            1 => format!("{} fehlt", out[0]),
+            _ => format!("{} fehlen", out.join(", ")),
+        }
+    }
     fn leg(&self, c: &Contract, oi: u32, frozen: bool) -> Option<Leg> {
         if self.mode
             != Some(if frozen {
@@ -407,7 +449,7 @@ impl Feed {
             bail!("Kursstream beendet")
         })
         .await
-        .with_context(|| format!("Bid/Ask oder Tick 13 fehlt ({:?})", q.mode))?
+        .with_context(|| q.missing(frozen))?
     }
 }
 
@@ -593,6 +635,39 @@ mod tests {
         ] {
             assert!(q.update(TickTypes::MarketDataType(v)).is_err());
         }
+    }
+    #[test]
+    fn a_missing_underlying_price_is_named_not_bid_and_ask() {
+        let mut q = Quote::default();
+        q.update(TickTypes::MarketDataType(MarketDataType::Realtime))
+            .unwrap();
+        assert_eq!(
+            q.missing(false),
+            "Geldkurs, Briefkurs, IB-Modellwerte (Tick 13) fehlen"
+        );
+        // GOOGL 260 call, 16.12.2026: bid and ask, tick 13 without underlying.
+        q.price(TickType::Bid, 12.45);
+        q.price(TickType::Ask, 12.8);
+        q.update(TickTypes::OptionComputation(OptionComputation {
+            tick_type: TickType::ModelOption,
+            implied_volatility: Some(0.3989),
+            delta: Some(0.536),
+            gamma: Some(0.014),
+            theta: Some(-0.12),
+            vega: Some(0.29),
+            option_price: Some(12.35),
+            underlying_price: None,
+            ..Default::default()
+        }))
+        .unwrap();
+        let c = Contract {
+            contract_id: 907,
+            right: Some(OptionRight::Call),
+            ..Default::default()
+        };
+        assert!(q.leg(&c, 100, false).is_none());
+        assert_eq!(q.missing(false), "Kurs des Basiswerts in Tick 13 fehlt");
+        assert_eq!(q.missing(true), "Marktdatentyp Some(Realtime) statt Frozen");
     }
     #[test]
     fn non_model_computation_is_ignored() {
