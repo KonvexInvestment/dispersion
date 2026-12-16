@@ -143,6 +143,17 @@ struct Quote {
     model: Option<OptionComputation>,
     interest: Option<u32>,
 }
+/// A live scan takes realtime quotes only. A frozen scan takes frozen and
+/// realtime quotes: IB answers a frozen request with realtime data where a
+/// contract still trades, as SPXW did at 16:21 New York time on 16.12.2026
+/// while stock options were closed. The snapshot stays marked frozen.
+fn mode_fits(mode: Option<MarketDataType>, frozen: bool) -> bool {
+    match mode {
+        Some(MarketDataType::Realtime) => true,
+        Some(MarketDataType::Frozen) => frozen,
+        _ => false,
+    }
+}
 impl Quote {
     fn live_tick(&mut self, c: &Contract, tick: TickTypes, start: i64) -> Result<Option<Leg>> {
         let right = c.right.context("Optionsrecht fehlt")?;
@@ -213,13 +224,12 @@ impl Quote {
     /// 16.12.2026 IB sent bid and ask but no underlying price in tick 13, and
     /// the old message blamed bid and ask.
     fn missing(&self, frozen: bool) -> String {
-        let want = if frozen {
-            MarketDataType::Frozen
-        } else {
-            MarketDataType::Realtime
-        };
-        if self.mode != Some(want) {
-            return format!("Marktdatentyp {:?} statt {want:?}", self.mode);
+        if !mode_fits(self.mode, frozen) {
+            return format!(
+                "Marktdatentyp {:?} statt {}",
+                self.mode,
+                if frozen { "Frozen" } else { "Realtime" }
+            );
         }
         let mut out = vec![];
         if self.bid.is_none() {
@@ -252,13 +262,7 @@ impl Quote {
         }
     }
     fn leg(&self, c: &Contract, oi: u32, frozen: bool) -> Option<Leg> {
-        if self.mode
-            != Some(if frozen {
-                MarketDataType::Frozen
-            } else {
-                MarketDataType::Realtime
-            })
-        {
+        if !mode_fits(self.mode, frozen) {
             return None;
         }
         let m = self.model.as_ref()?;
@@ -667,7 +671,16 @@ mod tests {
         };
         assert!(q.leg(&c, 100, false).is_none());
         assert_eq!(q.missing(false), "Kurs des Basiswerts in Tick 13 fehlt");
-        assert_eq!(q.missing(true), "Marktdatentyp Some(Realtime) statt Frozen");
+        assert_eq!(q.missing(true), "Kurs des Basiswerts in Tick 13 fehlt");
+        // A frozen scan takes realtime quotes too, a live scan no frozen ones.
+        assert!(mode_fits(Some(MarketDataType::Realtime), true));
+        assert!(mode_fits(Some(MarketDataType::Frozen), true));
+        assert!(!mode_fits(Some(MarketDataType::Frozen), false));
+        assert!(!mode_fits(Some(MarketDataType::Delayed), true));
+        assert!(!mode_fits(None, true));
+        q.update(TickTypes::MarketDataType(MarketDataType::Frozen))
+            .unwrap();
+        assert_eq!(q.missing(false), "Marktdatentyp Some(Frozen) statt Realtime");
     }
     #[test]
     fn non_model_computation_is_ignored() {
