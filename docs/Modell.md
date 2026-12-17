@@ -66,7 +66,7 @@ Das Signal trägt den Zeitstempel seines ältesten Eingangs und verfällt nach 3
 
 **Befunde gegen das Verfahren:**
 
-- Bei vega-neutraler Gewichtung reicht ein Abstand von genau 5 Punkten nicht für „Einstieg prüfen“. Im Testfall bleibt der Ertrag bei 0,9 σ mit −762 $ negativ. Der Grund: Das vega-neutrale Buch ist lang in Einzelwert-Vega, und das kostet, wenn die Einzelvolas niedriger realisieren als implizit. Erst ein größeres Aktien-Vega (2.000 $ statt vega-neutral) bringt im selben Beispiel „Einstieg prüfen“.
+- Bei vega-neutraler Gewichtung reicht ein Abstand von genau 5 Punkten nicht für „Einstieg prüfen“. Im Testfall bleibt der Ertrag bei 0,9 σ mit −762 $ negativ. Der Grund: Das vega-neutrale Buch ist lang in Einzelwert-Vega, und das kostet, wenn die Einzelvolas niedriger realisieren als implizit. Erst ein kleineres Aktien-Vega (2.000 $ statt der vega-neutralen 3.000 $) bringt im selben Beispiel „Einstieg prüfen“.
 - Die Benchmark-Studie COR1M gegen die realisierte Korrelation des Folgemonats (nicht überlappende 21-Tage-Blöcke, heutige Gewichte) ergibt für das letzte Jahr 11 Blöcke. COR1M lag nur in 6 davon über der realisierten Korrelation, im Mittel um +1,3 Punkte. Die Korrelationsprämie, von der Long Dispersion lebt, war in diesem Jahr klein und unbeständig.
 - Am 14.12.2026 abends lautete das Ergebnis **Kein Einstieg**: ρ_impl 24,2 %, ρ_real 28,5 % (21 Tage) und 22,3 % (63 Tage), ρ_BE nach Kosten 19,9 %. Die Kosten bis Verfall betrugen 4.840 $ (Spreads 3.770 $, Hedge 1.070 $).
 
